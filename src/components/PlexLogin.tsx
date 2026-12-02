@@ -8,8 +8,8 @@ import { KineticText } from "./motion/KineticText";
 import { Motes } from "./motion/Motes";
 import { HeroBackdrop, HeroScreen } from "./motion/HeroDecor";
 import { api } from "@/lib/api";
-import { plexLoginErrorMessage, waitForPlexPin } from "@/lib/plexAuth";
-import { getServerAdminSettings } from "@/lib/serverConfig";
+import { createPlexPin, plexLoginErrorMessage, PlexSignInError, waitForPlexPin } from "@/lib/plexAuth";
+import { getPublicConfig, getServerAdminSettings } from "@/lib/serverConfig";
 import { getDisplayTitle } from "@/lib/adminStorage";
 import { isStandalone } from "@/lib/pwa";
 
@@ -42,8 +42,11 @@ export const PlexLogin = ({ serverName, initialError, pending = false, onSignedI
     // Installed apps can't track a popup reliably, so they always use the redirect.
     const popup = isStandalone() ? null : window.open("", "plex-auth", "width=600,height=720");
     try {
+      const clientId = getPublicConfig()?.plexClientId;
+      if (!clientId) throw new PlexSignInError("Could not start the Plex sign-in. Please reload the page and try again.");
+      const pin = await createPlexPin(clientId);
       const forwardUrl = popup ? undefined : `${window.location.origin}${window.location.pathname}`;
-      const { id, authUrl } = await api.plexCreatePin(forwardUrl);
+      const { id, authUrl } = await api.plexRegisterPin(pin.id, pin.code, forwardUrl);
 
       if (!popup) {
         // Popup blocked (common on mobile) or installed app: continue with a full-page redirect

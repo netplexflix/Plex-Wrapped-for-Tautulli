@@ -1,22 +1,17 @@
 // Plex OAuth (PIN flow) and server-access verification against plex.tv.
-// The user's Plex token is only used during login and never stored.
+// The browser creates the login PIN (so plex.tv sees the user's own IP and origin and
+// doesn't warn about "another device"); the server checks it, polls it and verifies access.
+// The user's Plex token is only used here during login: it never reaches the browser and is never stored.
 
-import { APP_VERSION } from "@/version";
+import { PLEX_PRODUCT, plexClientHeaders } from "@/lib/plexClient";
 import { getConfig } from "./config";
-
-const PRODUCT = "Plex Wrapped";
 
 // Parses a JSON response from an external API (shape validated at the call site)
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const readBody = (response: Response): Promise<any> => response.json();
 
 const plexHeaders = (token?: string): Record<string, string> => ({
-  Accept: "application/json",
-  "X-Plex-Product": PRODUCT,
-  "X-Plex-Version": APP_VERSION,
-  "X-Plex-Client-Identifier": getConfig().plexClientId,
-  "X-Plex-Platform": "Web",
-  "X-Plex-Device-Name": PRODUCT,
+  ...plexClientHeaders(getConfig().plexClientId),
   ...(token ? { "X-Plex-Token": token } : {}),
 });
 
@@ -38,18 +33,25 @@ const plexFetch = async (url: string, init: RequestInit & { token?: string } = {
   }
 };
 
-export const createPin = async (): Promise<{ id: number; code: string }> => {
-  const response = await plexFetch("https://plex.tv/api/v2/pins?strong=true", { method: "POST" });
-  if (!response.ok) throw new PlexError(`plex.tv returned HTTP ${response.status} when creating a login PIN`);
+/**
+ * Checks a PIN the browser created: it must belong to our client id (plex.tv returns 404
+ * otherwise), carry the code the browser sent, and still be waiting for approval.
+ * Requiring the code ties the PIN to the browser that created it.
+ */
+export const verifyPin = async (id: number, code: string): Promise<boolean> => {
+  const response = await plexFetch(`https://plex.tv/api/v2/pins/${id}`);
+  if (response.status === 404) return false;
+  if (!response.ok) throw new PlexError(`plex.tv returned HTTP ${response.status} when checking the login PIN`);
   const data = await readBody(response);
-  return { id: data.id, code: data.code };
+  const expired = data.expiresAt ? Date.parse(data.expiresAt) < Date.now() : false;
+  return data.code === code && !data.authToken && !expired;
 };
 
 export const buildAuthUrl = (code: string, forwardUrl?: string) => {
   const params = new URLSearchParams({
     clientID: getConfig().plexClientId,
     code,
-    "context[device][product]": PRODUCT,
+    "context[device][product]": PLEX_PRODUCT,
   });
   if (forwardUrl) params.set("forwardUrl", forwardUrl);
   return `https://app.plex.tv/auth#?${params.toString().replace(/\+/g, "%20")}`;

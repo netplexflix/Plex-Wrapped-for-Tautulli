@@ -83,8 +83,9 @@ export const api = {
   session: () => request<SessionInfo>("/api/session"),
   logout: () => request<{ success: boolean }>("/api/auth/logout", { method: "POST" }),
 
-  plexCreatePin: (forwardUrl?: string) =>
-    request<{ id: number; authUrl: string }>("/api/auth/plex/pin", { method: "POST", body: { forwardUrl } }),
+  /** Hands the server a PIN the browser created on plex.tv; returns the Plex sign-in URL */
+  plexRegisterPin: (id: number, code: string, forwardUrl?: string) =>
+    request<{ id: number; authUrl: string }>("/api/auth/plex/pin", { method: "POST", body: { id, code, forwardUrl } }),
   plexPollPin: (id: number) => request<{ status: "pending" | "ok" | "expired" }>(`/api/auth/plex/pin/${id}`),
 
   lookupUser: (username: string) =>
