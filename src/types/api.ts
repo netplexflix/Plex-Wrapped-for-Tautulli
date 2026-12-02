@@ -11,6 +11,8 @@ export interface PublicConfig {
   adminPasswordSet: boolean;
   settings: PublicSettings;
   plexServerName: string | null;
+  /** The id the browser uses to create Plex login PINs (Plex login mode only) */
+  plexClientId: string | null;
   /** Per sound: the version of the uploaded file when it is selected, or null for the default */
   customAudioVersions: Record<AudioSlot, number | null>;
 }

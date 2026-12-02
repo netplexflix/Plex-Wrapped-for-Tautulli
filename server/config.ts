@@ -144,6 +144,8 @@ export const getPublicConfig = (): PublicConfig => {
     adminPasswordSet: Boolean(c.adminPassword || c.adminPasswordHash),
     settings,
     plexServerName: c.plexServer?.name ?? null,
+    // Not secret: it is also in the Plex sign-in URL. The browser needs it to create login PINs.
+    plexClientId: c.adminSettings.accessMode === "plex" ? c.plexClientId : null,
     customAudioVersions: Object.fromEntries(AUDIO_SLOT_NAMES.map((slot) => [slot, selectedCustomAudio(c, slot)?.version ?? null])) as Record<AudioSlot, number | null>,
   };
 };

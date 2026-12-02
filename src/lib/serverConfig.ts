@@ -19,6 +19,7 @@ export const loadPublicConfig = async (): Promise<PublicConfig> => {
       adminPasswordSet: false,
       settings: DEFAULT_ADMIN_SETTINGS,
       plexServerName: null,
+      plexClientId: null,
       customAudioVersions: { music: null, unwrap: null },
     };
   }

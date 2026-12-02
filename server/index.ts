@@ -35,7 +35,7 @@ import { clearMetadataCache, loadMetadataCache } from "./metadataCache";
 import { clearGeoCache, loadGeoCache } from "./geo";
 import { buildReport, buildReportLocations, clearReportMemo, resolveTimeZone } from "./report";
 import { getCacheStatus, maybeRefresh, runPipeline, scheduleNightly, startScheduler } from "./scheduler";
-import { buildAuthUrl, checkPin, createPin, getAccount, getServerAccess, PlexError } from "./plex";
+import { buildAuthUrl, checkPin, getAccount, getServerAccess, PlexError, verifyPin } from "./plex";
 import { getVersionInfo, startVersionChecks } from "./version";
 import { buildManifest, deleteAppIcons, getAppIconVersion, isAppIconName, loadAppIcons, readAppIcon, renderIndexHtml, saveAppIcons } from "./pwa";
 import { APP_ICON_VARIANTS } from "@/lib/appIcons";
@@ -145,10 +145,18 @@ api.get("/audio/:slot", (req, res) => {
 
 // ============ Plex login ============
 
+// The browser creates the PIN on plex.tv (see server/plex.ts) and registers it here
 api.post("/auth/plex/pin", async (req, res) => {
   if (getSettings().accessMode !== "plex") return fail(res, 404, "Plex login is not enabled");
   if (!getConfig().plexServer) return fail(res, 503, "The Plex server has not been identified yet. Ask the admin to reconnect Tautulli.");
   if (!allowAttempt(req, "plex-pin")) return fail(res, 429, "Too many attempts, please wait a minute");
+
+  const id = Number(req.body?.id);
+  const code = req.body?.code;
+  if (!Number.isSafeInteger(id) || id <= 0 || typeof code !== "string" || !code || code.length > 128) {
+    return fail(res, 400, "Invalid Plex login request");
+  }
+  if (!(await verifyPin(id, code))) return fail(res, 400, "This login attempt has expired. Please try again.");
 
   // Redirect mode: send the user back here afterwards (same host only)
   let forwardBase: URL | null = null;
@@ -161,16 +169,15 @@ api.post("/auth/plex/pin", async (req, res) => {
     }
   }
 
-  const pin = await createPin();
   let forwardUrl: string | undefined;
   if (forwardBase) {
     forwardBase.search = "";
     forwardBase.hash = "";
-    forwardBase.searchParams.set("plexPin", String(pin.id));
+    forwardBase.searchParams.set("plexPin", String(id));
     forwardUrl = forwardBase.toString();
   }
-  setPinCookie(req, res, pin.id);
-  res.json({ id: pin.id, authUrl: buildAuthUrl(pin.code, forwardUrl) });
+  setPinCookie(req, res, id);
+  res.json({ id, authUrl: buildAuthUrl(code, forwardUrl) });
 });
 
 api.get("/auth/plex/pin/:id", async (req, res) => {
