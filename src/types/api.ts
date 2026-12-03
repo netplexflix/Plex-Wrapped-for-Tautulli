@@ -119,6 +119,18 @@ export interface CacheStatus {
   geolocationEntries: number;
 }
 
+/** One visit in the admin access log (no IP addresses are stored) */
+export interface AccessLogEntry {
+  time: number;
+  /** Tautulli user id, or null for the "All Users" report */
+  userId: number | null;
+  name: string;
+  /** Short label like "Chrome on Windows" */
+  device: string;
+  /** Opened from an admin session */
+  admin?: boolean;
+}
+
 export interface AdminConfig {
   tautulli: { url: string; apiKey: string } | null;
   settings: AdminSettings;
