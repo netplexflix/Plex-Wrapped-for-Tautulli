@@ -33,6 +33,7 @@ import { getServerInfo, normalizeTautulliUrl, tautulliImage, TautulliError } fro
 import { clearHistory, ensureUsers, getUsers, hasHistory, loadHistory } from "./historyStore";
 import { clearMetadataCache, loadMetadataCache } from "./metadataCache";
 import { clearGeoCache, loadGeoCache } from "./geo";
+import { clearAccessLog, describeDevice, getAccessLog, loadAccessLog, recordAccess } from "./accessLog";
 import { buildReport, buildReportLocations, clearReportMemo, resolveTimeZone } from "./report";
 import { getCacheStatus, maybeRefresh, runPipeline, scheduleNightly, startScheduler } from "./scheduler";
 import { buildAuthUrl, checkPin, getAccount, getServerAccess, PlexError, verifyPin } from "./plex";
@@ -313,10 +314,25 @@ const reportParams = (req: Request, res: Response) => {
   return { target, period, tz: resolveTimeZone(req.query.tz) };
 };
 
+const userName = (id: number | null) => {
+  if (id === null) return "All Users";
+  const user = getUsers().find((u) => u.user_id === id);
+  return user?.friendly_name || user?.username || `User ${id}`;
+};
+
+/** Access log: the signed-in viewer, otherwise whose stats were opened (Regular mode has no sign-in) */
+const logAccess = (req: Request, target: number | null) => {
+  const { viewer, isAdmin: admin } = getSessionInfo(req);
+  const device = describeDevice(req.get("user-agent"));
+  if (viewer && !admin) recordAccess({ userId: viewer.userId, name: viewer.name, device });
+  else recordAccess({ userId: target, name: userName(target), device, admin });
+};
+
 api.get("/report", async (req, res) => {
   const params = reportParams(req, res);
   if (!params) return;
   res.type("application/json").send(await buildReport(params.target, params.period, params.tz));
+  logAccess(req, params.target);
   maybeRefresh();
 });
 
@@ -567,6 +583,15 @@ admin.post("/cache/clear", async (req, res) => {
   res.json(getCacheStatus());
 });
 
+admin.get("/access-log", (_req, res) => {
+  res.json(getAccessLog());
+});
+
+admin.delete("/access-log", async (_req, res) => {
+  await clearAccessLog();
+  res.json({ success: true });
+});
+
 admin.post("/sessions/revoke", async (req, res) => {
   await rotateSessionSecret();
   setAdminSession(req, res); // keep the current admin signed in
@@ -618,7 +643,7 @@ const start = async () => {
   await ensureDataDir();
   await loadConfig();
   await loadSessionSecret();
-  await Promise.all([loadHistory(), loadMetadataCache(), loadGeoCache(), loadAppIcons(), loadCustomAudio()]);
+  await Promise.all([loadHistory(), loadMetadataCache(), loadGeoCache(), loadAccessLog(), loadAppIcons(), loadCustomAudio()]);
   app.listen(PORT, "0.0.0.0", () => {
     console.log(`Plex Wrapped ${APP_VERSION} running on port ${PORT} (data: ${dataPath("")})`);
   });

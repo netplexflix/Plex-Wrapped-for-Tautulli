@@ -93,6 +93,10 @@ The server keeps a local copy of your Tautulli history, together with item metad
 The first start after connecting Tautulli builds the cache. Caching the metadata of every title you ever watched can take longer on large servers. You can check the progress in the Cache tab.
 Caches are automatically updated nightly.
 
+## Access Log
+- Visits are logged by the signed-in user's name (Plex Login, or Discreet Mode with passwords). In Regular Mode visitors don't sign in, so the name is whose stats were opened.
+- Repeat visits within 30 minutes are counted once, and the newest 500 visits are kept.
+
 ## Export Slides
 In the Admin Panel you can export individual user reports.<br>
 

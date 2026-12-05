@@ -3,6 +3,7 @@
 import type { AdminSettings, UserPassword } from "@/lib/adminStorage";
 import type { AudioSlot } from "@/lib/audio";
 import type {
+  AccessLogEntry,
   AdminConfig,
   ApiUser,
   BuildingResponse,
@@ -136,6 +137,8 @@ export const api = {
     cacheClear: (target: "metadata" | "geolocation" | "history") =>
       request<CacheStatus>("/api/admin/cache/clear", { method: "POST", body: { target } }),
     revokeSessions: () => request<{ success: boolean }>("/api/admin/sessions/revoke", { method: "POST" }),
+    accessLog: () => request<AccessLogEntry[]>("/api/admin/access-log"),
+    clearAccessLog: () => request<{ success: boolean }>("/api/admin/access-log", { method: "DELETE" }),
     version: () => request<VersionInfo>("/api/admin/version"),
   },
 };

@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { Shield, Eye, EyeOff, Lock, RefreshCw, Copy, Check, X, Users, Settings2, AlertCircle, Server, Key, Loader2, Image, Upload, Trash2, Trophy, Medal, Globe, Database, LogOut, ExternalLink, MonitorSmartphone, CalendarDays, Music, Gift, Palette } from "lucide-react";
+import { Shield, Eye, EyeOff, Lock, RefreshCw, Copy, Check, X, Users, Settings2, AlertCircle, Server, Key, Loader2, Image, Upload, Trash2, Trophy, Medal, Globe, Database, LogOut, ExternalLink, MonitorSmartphone, CalendarDays, Music, Gift, Palette, ScrollText } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
@@ -23,7 +23,7 @@ import { checkLogoExists, getLogoUrl, setCachedSettings } from "@/lib/serverConf
 import { THEMES, THEME_IDS, type ThemeId } from "@/lib/themes";
 import { applyTheme } from "@/lib/applyTheme";
 import { api, ApiError } from "@/lib/api";
-import type { AdminConfig, ApiUser, CacheStatus, CustomAudioInfo, VersionInfo } from "@/types/api";
+import type { AccessLogEntry, AdminConfig, ApiUser, CacheStatus, CustomAudioInfo, VersionInfo } from "@/types/api";
 import { APP_VERSION } from "@/version";
 import { toast } from "sonner";
 
@@ -85,6 +85,7 @@ export const AdminPanel = ({ isOpen, onClose }: AdminPanelProps) => {
   const [copiedUserId, setCopiedUserId] = useState<number | null>(null);
   const [version, setVersion] = useState<VersionInfo | null>(null);
   const [cacheStatus, setCacheStatus] = useState<CacheStatus | null>(null);
+  const [accessLog, setAccessLog] = useState<AccessLogEntry[] | null>(null);
 
   // Tautulli connection state
   const [tautulliUrl, setTautulliUrl] = useState("");
@@ -424,6 +425,25 @@ export const AdminPanel = ({ isOpen, onClose }: AdminPanelProps) => {
     }
   };
 
+  const loadAccessLog = async () => {
+    try {
+      setAccessLog(await api.admin.accessLog());
+    } catch (error) {
+      toast.error((error as Error).message);
+    }
+  };
+
+  const handleClearAccessLog = async () => {
+    if (!window.confirm("Clear the access log? This can't be undone.")) return;
+    try {
+      await api.admin.clearAccessLog();
+      setAccessLog([]);
+      toast.success("Access log cleared");
+    } catch (error) {
+      toast.error((error as Error).message);
+    }
+  };
+
   if (!isOpen) return null;
 
   const yearFrom = parseMonthDay(settings.currentYearFrom) ?? parseMonthDay(DEFAULT_ADMIN_SETTINGS.currentYearFrom)!;
@@ -522,8 +542,10 @@ export const AdminPanel = ({ isOpen, onClose }: AdminPanelProps) => {
             opacity: 0,
             y: -10
           }} className="space-y-6 py-4">
-                <Tabs defaultValue="connection" className="w-full">
-                  <TabsList className="grid w-full grid-cols-5">
+                <Tabs defaultValue="connection" className="w-full" onValueChange={value => {
+              if (value === "log") loadAccessLog();
+            }}>
+                  <TabsList className="grid w-full grid-cols-6">
                     <TabsTrigger value="connection" className="flex items-center gap-2">
                       <Server className="w-4 h-4" />
                       <span className="hidden sm:inline">Connection</span>
@@ -539,6 +561,10 @@ export const AdminPanel = ({ isOpen, onClose }: AdminPanelProps) => {
                     <TabsTrigger value="cache" className="flex items-center gap-2">
                       <Database className="w-4 h-4" />
                       <span className="hidden sm:inline">Cache</span>
+                    </TabsTrigger>
+                    <TabsTrigger value="log" className="flex items-center gap-2">
+                      <ScrollText className="w-4 h-4" />
+                      <span className="hidden sm:inline">Log</span>
                     </TabsTrigger>
                     <TabsTrigger value="export" className="flex items-center gap-2">
                       <Image className="w-4 h-4" />
@@ -1246,6 +1272,56 @@ export const AdminPanel = ({ isOpen, onClose }: AdminPanelProps) => {
                         Sign out all
                       </Button>
                     </div>
+                  </TabsContent>
+
+                  <TabsContent value="log" className="space-y-4 mt-4">
+                    <div className="p-4 rounded-lg bg-muted/50 space-y-4">
+                      <div className="flex items-center gap-2">
+                        <ScrollText className="w-5 h-5 text-primary" />
+                        <h3 className="font-semibold">Access Log</h3>
+                      </div>
+                      <p className="text-sm text-muted-foreground">
+                        Who opened Plex Wrapped, and when. Repeat visits within 30 minutes are counted once.
+                        {settings.accessMode === "regular" && " In Regular mode visitors don't sign in, so the name is whose stats were opened."}
+                      </p>
+                      <div className="grid grid-cols-2 gap-2">
+                        <Button variant="outline" onClick={loadAccessLog}>
+                          <RefreshCw className="w-4 h-4 mr-2" />
+                          Refresh
+                        </Button>
+                        <Button variant="outline" disabled={!accessLog?.length} onClick={handleClearAccessLog}>
+                          <Trash2 className="w-4 h-4 mr-2" />
+                          Clear log
+                        </Button>
+                      </div>
+                    </div>
+
+                    {accessLog === null ? <div className="py-8 flex justify-center">
+                        <Loader2 className="w-6 h-6 animate-spin text-primary" />
+                      </div> : accessLog.length === 0 ? <div className="text-center py-8 text-muted-foreground">
+                        <AlertCircle className="w-12 h-12 mx-auto mb-4 opacity-50" />
+                        <p>No visits logged yet</p>
+                      </div> : <div className="border rounded-lg overflow-hidden">
+                        <Table>
+                          <TableHeader>
+                            <TableRow>
+                              <TableHead>Date / Time</TableHead>
+                              <TableHead>User</TableHead>
+                              <TableHead>Device</TableHead>
+                            </TableRow>
+                          </TableHeader>
+                          <TableBody>
+                            {accessLog.map((entry, index) => <TableRow key={`${entry.time}-${index}`}>
+                                <TableCell className="text-muted-foreground whitespace-nowrap">{formatTime(entry.time)}</TableCell>
+                                <TableCell className="font-medium">
+                                  {entry.name}
+                                  {entry.admin && <span className="ml-2 text-xs font-normal bg-primary/20 text-primary px-2 py-0.5 rounded-full">Admin</span>}
+                                </TableCell>
+                                <TableCell className="text-muted-foreground">{entry.device}</TableCell>
+                              </TableRow>)}
+                          </TableBody>
+                        </Table>
+                      </div>}
                   </TabsContent>
 
                   <TabsContent value="export" className="space-y-4 mt-4">
