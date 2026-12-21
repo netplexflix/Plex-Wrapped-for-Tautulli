@@ -41,6 +41,9 @@ docker-compose up -d
 2. Open the Admin Panel and set your Admin password
 3. Enter your Tautulli `IP:PORT` and API Key (Find this in Tautulli → Settings → Web Interface → API Key)
 
+### Multiple Plex Servers
+Have more than one Plex server? Click `Add another Tautulli server` in the `Connection` tab and connect the Tautulli of each server. The stats of all servers are combined into one report. Viewers are matched by their Plex account, so someone who watches on several servers is counted once.
+
 ### Access Modes
 
 Choose how visitors reach their stats in the Admin Panel (`Settings` tab):
@@ -48,7 +51,7 @@ Choose how visitors reach their stats in the Admin Panel (`Settings` tab):
 - **Regular:** Anyone with the link can pick any user from a dropdown.
 - **Discreet Mode:** Replaces the user dropdown with a username input field. Users need to enter their exact username (NOT 'Friendly name').
   - **Password Protect Users:** Generates a password for each user (see the `Users` tab). Users need their password to see their stats.
-- **Plex Login:** Visitors sign in with their Plex account. Only accounts with access to your Plex server can sign in, and they only see their own stats. The server owner can view everyone's stats.
+- **Plex Login:** Visitors sign in with their Plex account. Only accounts with access to your Plex server(s) can sign in, and they only see their own stats. The server owner can view everyone's stats.
 
 **Allow 'All Users' Stats** (Discreet Mode and Plex Login): lets visitors switch between their own stats and everyone's combined stats. In Discreet Mode the "All Users" report also loads when visiting the site.
 

@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { Shield, Eye, EyeOff, Lock, RefreshCw, Copy, Check, X, Users, Settings2, AlertCircle, Server, Key, Loader2, Image, Upload, Trash2, Trophy, Medal, Globe, Database, LogOut, ExternalLink, MonitorSmartphone, CalendarDays, Music, Gift, Palette, ScrollText } from "lucide-react";
+import { Shield, Eye, EyeOff, Lock, RefreshCw, Copy, Check, X, Users, Settings2, AlertCircle, Server, Loader2, Image, Upload, Trash2, Trophy, Medal, Globe, Database, LogOut, ExternalLink, MonitorSmartphone, CalendarDays, Music, Gift, Palette, ScrollText, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
@@ -19,11 +19,12 @@ import { AUDIO_SLOTS, type AudioSlot } from "@/lib/audio";
 import { AudioSetting } from "./AudioSetting";
 import { pauseBackgroundMusic } from "@/lib/sounds";
 import { ImageExportDialog } from "./ImageExportDialog";
+import { TautulliConnectionCard } from "./TautulliConnectionCard";
 import { checkLogoExists, getLogoUrl, setCachedSettings } from "@/lib/serverConfig";
 import { THEMES, THEME_IDS, type ThemeId } from "@/lib/themes";
 import { applyTheme } from "@/lib/applyTheme";
 import { api, ApiError } from "@/lib/api";
-import type { AccessLogEntry, AdminConfig, ApiUser, CacheStatus, CustomAudioInfo, VersionInfo } from "@/types/api";
+import type { AccessLogEntry, AdditionalTautulliInfo, AdminConfig, ApiUser, CacheStatus, CustomAudioInfo, VersionInfo } from "@/types/api";
 import { APP_VERSION } from "@/version";
 import { toast } from "sonner";
 
@@ -87,11 +88,11 @@ export const AdminPanel = ({ isOpen, onClose }: AdminPanelProps) => {
   const [cacheStatus, setCacheStatus] = useState<CacheStatus | null>(null);
   const [accessLog, setAccessLog] = useState<AccessLogEntry[] | null>(null);
 
-  // Tautulli connection state
-  const [tautulliUrl, setTautulliUrl] = useState("");
-  const [tautulliApiKey, setTautulliApiKey] = useState("");
-  const [isTestingConnection, setIsTestingConnection] = useState(false);
-  const [connected, setConnected] = useState(false);
+  // Tautulli connections: the main one, and additional servers whose stats are combined with it
+  const [tautulli, setTautulli] = useState<AdminConfig["tautulli"]>(null);
+  const [additionalTautulli, setAdditionalTautulli] = useState<AdditionalTautulliInfo[]>([]);
+  const [addingServer, setAddingServer] = useState(false);
+  const connected = Boolean(tautulli);
 
   // Image Export state
   const [showImageExport, setShowImageExport] = useState(false);
@@ -123,9 +124,8 @@ export const AdminPanel = ({ isOpen, onClose }: AdminPanelProps) => {
     setSettings(config.settings);
     setPlexServer(config.plexServer);
     setUserPasswords(config.userPasswords);
-    setConnected(Boolean(config.tautulli));
-    setTautulliUrl(config.tautulli?.url ?? "");
-    setTautulliApiKey(config.tautulli?.apiKey ?? "");
+    setTautulli(config.tautulli);
+    setAdditionalTautulli(config.additionalTautulli ?? []);
     setAppIconVersion(config.appIconVersion);
     setCustomAudio(config.customAudio);
     setView("panel");
@@ -387,23 +387,29 @@ export const AdminPanel = ({ isOpen, onClose }: AdminPanelProps) => {
     setTimeout(() => setCopiedUserId(null), 2000);
   };
 
-  const handleTestTautulliConnection = async () => {
-    if (!tautulliUrl || !tautulliApiKey) {
-      toast.error("Please enter both URL and API key");
-      return;
-    }
-    setIsTestingConnection(true);
+  const saveMainConnection = async (url: string, apiKey: string) => {
+    const result = await api.admin.testTautulli(url, apiKey);
+    await loadPanel();
+    return result.serverName;
+  };
+
+  /** Adds (id null) or updates an additional server */
+  const saveAdditionalConnection = async (id: number | null, url: string, apiKey: string) => {
+    const result = id === null ? await api.admin.addTautulli(url, apiKey) : await api.admin.updateTautulli(id, url, apiKey);
+    if (id === null) setAddingServer(false);
+    await loadPanel();
+    return result.serverName;
+  };
+
+  const removeAdditionalConnection = async (server: AdditionalTautulliInfo) => {
+    if (!window.confirm(`Remove ${server.name || server.url}? Its watch history is taken out of the stats.`)) return;
     try {
-      const result = await api.admin.testTautulli(tautulliUrl.trim(), tautulliApiKey.trim());
-      toast.success(`Connected to ${result.serverName || "Tautulli"}! Building the stats cache in the background.`);
+      await api.admin.removeTautulli(server.id);
+      toast.success("Server removed. The stats are updated in the background.");
       await loadPanel();
     } catch (error) {
-      const hint = error instanceof ApiError ? (error.data?.hint as string | undefined) : undefined;
-      toast.error(`${(error as Error).message || "Failed to connect. Check your URL and API key."}${hint ? ` ${hint}` : ""}`, {
-        duration: 8000
-      });
+      toast.error((error as Error).message);
     }
-    setIsTestingConnection(false);
   };
 
   const runCacheAction = async (action: () => Promise<CacheStatus>, message: string) => {
@@ -574,50 +580,38 @@ export const AdminPanel = ({ isOpen, onClose }: AdminPanelProps) => {
 
                   <TabsContent value="connection" className="space-y-4 mt-4">
                     <div className="space-y-4">
-                      <div className="p-4 rounded-lg bg-muted/50 space-y-4">
-                        <div className="flex items-center gap-2 mb-2">
-                          <Server className="w-5 h-5 text-primary" />
-                          <h3 className="font-semibold">Tautulli Connection</h3>
-                          {connected && <span className="text-xs bg-green/20 text-green px-2 py-0.5 rounded-full">
-                              Connected{plexServer ? ` · ${plexServer.name}` : ""}
-                            </span>}
-                        </div>
-                        <p className="text-sm text-muted-foreground">
-                          Configure your Tautulli connection here.
-                        </p>
+                      <TautulliConnectionCard
+                        title="Tautulli Connection"
+                        description="Configure your Tautulli connection here."
+                        idPrefix="tautulli"
+                        saved={tautulli}
+                        serverName={plexServer?.name}
+                        onSave={saveMainConnection}
+                      />
 
-                        <div className="space-y-2">
-                          <Label htmlFor="tautulli-url" className="flex items-center gap-2">
-                            <Server className="w-4 h-4 text-primary" />
-                            Tautulli URL
-                          </Label>
-                          <Input id="tautulli-url" type="url" placeholder="http://localhost:8181" value={tautulliUrl} onChange={e => setTautulliUrl(e.target.value)} className="bg-background/50" />
-                        </div>
+                      {additionalTautulli.map(server => <TautulliConnectionCard
+                          key={server.id}
+                          title="Additional Tautulli Server"
+                          idPrefix={`tautulli-${server.id}`}
+                          saved={server}
+                          serverName={server.name}
+                          onSave={(url, apiKey) => saveAdditionalConnection(server.id, url, apiKey)}
+                          onRemove={() => removeAdditionalConnection(server)}
+                        />)}
 
-                        <div className="space-y-2">
-                          <Label htmlFor="tautulli-api" className="flex items-center gap-2">
-                            <Key className="w-4 h-4 text-primary" />
-                            API Key
-                          </Label>
-                          <Input id="tautulli-api" type="password" placeholder="Your Tautulli API key" value={tautulliApiKey} onChange={e => setTautulliApiKey(e.target.value)} className="bg-background/50" />
-                          <p className="text-xs text-muted-foreground">
-                            Find this in Tautulli → Settings → Web Interface → API Key
-                          </p>
-                        </div>
+                      {addingServer && <TautulliConnectionCard
+                          title="Additional Tautulli Server"
+                          description="Stats from every connected server are combined. Viewers are matched by their Plex account."
+                          idPrefix="tautulli-new"
+                          saved={null}
+                          onSave={(url, apiKey) => saveAdditionalConnection(null, url, apiKey)}
+                          onCancel={() => setAddingServer(false)}
+                        />}
 
-                        <Button onClick={handleTestTautulliConnection} disabled={isTestingConnection} className="w-full">
-                          {isTestingConnection ? <>
-                              <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                              Testing Connection...
-                            </> : connected ? <>
-                              <RefreshCw className="mr-2 h-4 w-4" />
-                              Update Connection
-                            </> : <>
-                              <Server className="mr-2 h-4 w-4" />
-                              Test & Save Connection
-                            </>}
-                        </Button>
-                      </div>
+                      {connected && !addingServer && <Button variant="outline" className="w-full" onClick={() => setAddingServer(true)}>
+                          <Plus className="mr-2 h-4 w-4" />
+                          Add another Tautulli server
+                        </Button>}
 
                       <div className="text-xs text-muted-foreground/70 p-3 bg-muted/30 rounded-lg space-y-1">
                         <p className="font-medium text-muted-foreground">💡 Connection Tips:</p>

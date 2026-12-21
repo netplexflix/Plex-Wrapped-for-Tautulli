@@ -144,12 +144,13 @@ export const runPipeline = (kind: "full" | "incremental", options: { prewarm?: b
     try {
       const label = kind === "full" || !hasHistory() ? "Syncing full history" : "Syncing new history";
       setState("syncing", label);
-      const { changedRows } = await syncHistory(kind, (rows) => setState("syncing", label, { done: rows, total: 0 }));
+      const { changedRows, errors } = await syncHistory(kind, (rows) => setState("syncing", label, { done: rows, total: 0 }));
       invalidateReportsFor(changedRows);
       await warmMetadata();
       await warmGeolocation();
       if (options.prewarm !== false) await prewarmReports();
-      lastError = null;
+      // A server that couldn't be synced (while the others could) is reported, but doesn't stop the pipeline
+      lastError = errors.length > 0 ? errors.join("; ") : null;
       console.log(`[Cache] ${kind} pipeline finished in ${Math.round((Date.now() - started) / 1000)}s`);
     } catch (error) {
       lastError = (error as Error).message;
@@ -160,6 +161,15 @@ export const runPipeline = (kind: "full" | "incremental", options: { prewarm?: b
     }
   })();
   return pipeline;
+};
+
+/**
+ * Runs the pipeline now, or right after the one that is running (which may have started
+ * before a connection was added or removed)
+ */
+export const runPipelineSoon = (kind: "full" | "incremental") => {
+  if (pipeline) pipeline.then(() => runPipeline(kind));
+  else runPipeline(kind);
 };
 
 /** Triggers a background incremental sync when the cache is more than an hour old */

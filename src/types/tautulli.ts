@@ -52,6 +52,8 @@ export interface WatchHistory {
   group_ids: string;
   state: string | null;
   session_key: string | null;
+  /** Set on rows from an additional Tautulli server (see server/servers.ts); absent for the main server */
+  server?: number;
 }
 
 export interface MediaInfo {

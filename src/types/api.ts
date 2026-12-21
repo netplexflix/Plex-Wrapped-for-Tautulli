@@ -131,8 +131,18 @@ export interface AccessLogEntry {
   admin?: boolean;
 }
 
+/** A Tautulli connected besides the main one; `name` is its Plex server's */
+export interface AdditionalTautulliInfo {
+  id: number;
+  url: string;
+  apiKey: string;
+  name: string | null;
+}
+
 export interface AdminConfig {
   tautulli: { url: string; apiKey: string } | null;
+  /** More servers whose stats are combined with the main connection's */
+  additionalTautulli: AdditionalTautulliInfo[];
   settings: AdminSettings;
   emailSettings: EmailSettings;
   userPasswords: UserPassword[];

@@ -9,7 +9,7 @@ import { isValidPeriod } from "@/lib/stats";
 import type { AdminConfig, ApiUser, AudioUploadResponse } from "@/types/api";
 import type { UserPassword } from "@/lib/adminStorage";
 import { dataPath, ensureDataDir } from "./storage";
-import { getConfig, getPublicConfig, getSettings, isTautulliConfigured, loadConfig, normalizeSettings, updateConfig } from "./config";
+import { getConfig, getPublicConfig, getSettings, isTautulliConfigured, loadConfig, normalizeSettings, updateConfig, type AdditionalTautulli } from "./config";
 import {
   allowAttempt,
   clearAdminSession,
@@ -29,13 +29,14 @@ import {
   setViewerSession,
   verifyAdminPassword,
 } from "./auth";
-import { getServerInfo, normalizeTautulliUrl, tautulliImage, TautulliError } from "./tautulli";
+import { getServerInfo, normalizeTautulliUrl, tautulliImage, TautulliError, type TautulliServerInfo } from "./tautulli";
+import { connectedPlexServers, findDuplicate, resolveImagePath } from "./servers";
 import { clearHistory, ensureUsers, getUsers, hasHistory, loadHistory } from "./historyStore";
-import { clearMetadataCache, loadMetadataCache } from "./metadataCache";
+import { clearMetadataCache, clearMetadataFor, loadMetadataCache } from "./metadataCache";
 import { clearGeoCache, loadGeoCache } from "./geo";
 import { clearAccessLog, describeDevice, getAccessLog, loadAccessLog, recordAccess } from "./accessLog";
 import { buildReport, buildReportLocations, clearReportMemo, resolveTimeZone } from "./report";
-import { getCacheStatus, maybeRefresh, runPipeline, scheduleNightly, startScheduler } from "./scheduler";
+import { getCacheStatus, maybeRefresh, runPipeline, runPipelineSoon, scheduleNightly, startScheduler } from "./scheduler";
 import { buildAuthUrl, checkPin, getAccount, getServerAccess, PlexError, verifyPin } from "./plex";
 import { getVersionInfo, startVersionChecks } from "./version";
 import { buildManifest, deleteAppIcons, getAppIconVersion, isAppIconName, loadAppIcons, readAppIcon, renderIndexHtml, saveAppIcons } from "./pwa";
@@ -186,8 +187,8 @@ api.get("/auth/plex/pin/:id", async (req, res) => {
   if (!Number.isInteger(id) || getPinFromCookie(req) !== id) {
     return fail(res, 403, "This login attempt has expired. Please try again.", { status: "expired" });
   }
-  const machineId = getConfig().plexServer?.machineId;
-  if (getSettings().accessMode !== "plex" || !machineId) return fail(res, 404, "Plex login is not enabled");
+  const servers = connectedPlexServers();
+  if (getSettings().accessMode !== "plex" || !getConfig().plexServer) return fail(res, 404, "Plex login is not enabled");
 
   const { token, expired } = await checkPin(id);
   if (!token) {
@@ -197,9 +198,9 @@ api.get("/auth/plex/pin/:id", async (req, res) => {
 
   clearPinCookie(res);
   const account = await getAccount(token);
-  const access = await getServerAccess(token, machineId);
+  const access = await getServerAccess(token, servers.map((s) => s.machineId));
   if (!access.hasAccess) {
-    const serverName = getConfig().plexServer?.name || "this Plex server";
+    const serverName = servers.map((s) => s.name).join(" or ") || "this Plex server";
     return fail(res, 403, `Your Plex account (${account.username || account.title}) doesn't have access to ${serverName}.`, { status: "denied" });
   }
 
@@ -352,7 +353,9 @@ api.get("/image", async (req, res) => {
   try {
     // Posters are portrait; episode stills and background art are landscape
     const [width, height] = req.query.shape === "landscape" ? [480, 270] : [300, 450];
-    const image = await tautulliImage(thumb, width, height);
+    const source = resolveImagePath(thumb);
+    if (!source) return fail(res, 404, "Image not available");
+    const image = await tautulliImage(source.path, width, height, source.conn);
     res.set("Content-Type", image.contentType);
     res.set("Cache-Control", "private, max-age=86400");
     res.send(image.buffer);
@@ -406,6 +409,7 @@ admin.get("/config", (_req, res) => {
   const c = getConfig();
   const body: AdminConfig = {
     tautulli: c.tautulli ?? null,
+    additionalTautulli: c.additionalTautulli.map((s) => ({ id: s.id, url: s.url, apiKey: s.apiKey, name: s.name ?? null })),
     settings: c.adminSettings,
     emailSettings: c.emailSettings,
     userPasswords: c.userPasswords,
@@ -470,25 +474,96 @@ admin.post("/user-passwords/generate-missing", async (_req, res) => {
   res.json(c.userPasswords);
 });
 
-admin.post("/tautulli/test", async (req, res) => {
+/** Checks the URL and API key in the request body; sends an error response and returns null when they don't work */
+const testConnection = async (req: Request, res: Response) => {
   const url = String(req.body?.url ?? "").trim();
   const apiKey = String(req.body?.apiKey ?? "").trim();
-  if (!url || !apiKey) return fail(res, 400, "Please enter both URL and API key");
+  if (!url || !apiKey) {
+    fail(res, 400, "Please enter both URL and API key");
+    return null;
+  }
   const conn = { url: normalizeTautulliUrl(url), apiKey };
   try {
-    const info = await getServerInfo(conn);
-    const previous = getConfig().tautulli;
-    const changed = !previous || previous.url !== conn.url || previous.apiKey !== conn.apiKey;
-    await updateConfig((c) => {
-      c.tautulli = conn;
-      if (info.pms_identifier) c.plexServer = { machineId: info.pms_identifier, name: info.pms_name || "Plex Server" };
-    });
-    runPipeline(changed || !hasHistory() ? "full" : "incremental");
-    res.json({ success: true, serverName: info.pms_name || null });
+    return { conn, info: await getServerInfo(conn) };
   } catch (error) {
     const err = error as TautulliError;
     fail(res, 400, err.message || "Failed to connect", { hint: err.hint });
+    return null;
   }
+};
+
+/** Sends an error response when the Plex server is already connected through another Tautulli (its history would count twice) */
+const refuseDuplicate = (res: Response, info: TautulliServerInfo, exceptId: number) => {
+  const other = findDuplicate(info.pms_identifier, exceptId);
+  if (other) fail(res, 409, `This Plex server is already connected (${other}).`);
+  return Boolean(other);
+};
+
+const plexServerOf = (info: TautulliServerInfo) =>
+  info.pms_identifier ? { machineId: info.pms_identifier, name: info.pms_name || "Plex Server" } : {};
+
+// The main connection
+admin.post("/tautulli/test", async (req, res) => {
+  const tested = await testConnection(req, res);
+  if (!tested || refuseDuplicate(res, tested.info, 0)) return;
+  const { conn, info } = tested;
+  const previous = getConfig().tautulli;
+  const changed = !previous || previous.url !== conn.url || previous.apiKey !== conn.apiKey;
+  await updateConfig((c) => {
+    c.tautulli = conn;
+    if (info.pms_identifier) c.plexServer = { machineId: info.pms_identifier, name: info.pms_name || "Plex Server" };
+  });
+  runPipeline(changed || !hasHistory() ? "full" : "incremental");
+  res.json({ success: true, serverName: info.pms_name || null });
+});
+
+// Additional servers: their history is combined with the main connection's.
+// Each gets a new id; the next sync reads its history and drops that of removed servers.
+const nextServerId = () => Math.max(0, ...getConfig().additionalTautulli.map((s) => s.id)) + 1;
+
+admin.post("/tautulli/servers", async (req, res) => {
+  if (!isTautulliConfigured()) return fail(res, 400, "Connect the main Tautulli server first");
+  const tested = await testConnection(req, res);
+  if (!tested || refuseDuplicate(res, tested.info, -1)) return;
+  const id = nextServerId();
+  await clearMetadataFor(id); // in case anything of a removed server with this id is left
+  await updateConfig((c) => {
+    c.additionalTautulli.push({ id, ...tested.conn, ...plexServerOf(tested.info) });
+  });
+  runPipelineSoon("incremental");
+  res.json({ success: true, serverName: tested.info.pms_name || null });
+});
+
+admin.put("/tautulli/servers/:id", async (req, res) => {
+  const id = Number(req.params.id);
+  if (!getConfig().additionalTautulli.some((s) => s.id === id)) return fail(res, 404, "Server not found");
+  const tested = await testConnection(req, res);
+  if (!tested || refuseDuplicate(res, tested.info, id)) return;
+  const list = getConfig().additionalTautulli;
+  const index = list.findIndex((s) => s.id === id);
+  if (index < 0) return fail(res, 404, "Server not found");
+  // Pointed at another Plex server: it starts over under a new id, so the old server's history is dropped
+  const previousMachineId = list[index].machineId;
+  const replaced = Boolean(previousMachineId && tested.info.pms_identifier && previousMachineId !== tested.info.pms_identifier);
+  const nextId = replaced ? nextServerId() : id;
+  if (replaced) await Promise.all([clearMetadataFor(id), clearMetadataFor(nextId)]);
+  const entry: AdditionalTautulli = { id: nextId, ...tested.conn, ...plexServerOf(tested.info) };
+  await updateConfig((c) => {
+    c.additionalTautulli = c.additionalTautulli.map((s) => (s.id === id ? entry : s));
+  });
+  runPipelineSoon("incremental");
+  res.json({ success: true, serverName: tested.info.pms_name || null });
+});
+
+admin.delete("/tautulli/servers/:id", async (req, res) => {
+  const id = Number(req.params.id);
+  if (!getConfig().additionalTautulli.some((s) => s.id === id)) return fail(res, 404, "Server not found");
+  await updateConfig((c) => {
+    c.additionalTautulli = c.additionalTautulli.filter((s) => s.id !== id);
+  });
+  await clearMetadataFor(id);
+  runPipelineSoon("incremental");
+  res.json({ success: true });
 });
 
 const upload = multer({

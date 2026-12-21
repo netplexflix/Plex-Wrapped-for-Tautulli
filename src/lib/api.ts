@@ -112,6 +112,12 @@ export const api = {
     generateMissingPasswords: () => request<UserPassword[]>("/api/admin/user-passwords/generate-missing", { method: "POST" }),
     testTautulli: (url: string, apiKey: string) =>
       request<{ success: boolean; serverName: string | null }>("/api/admin/tautulli/test", { method: "POST", body: { url, apiKey } }),
+    /** Additional Tautulli servers (their stats are combined with the main connection's) */
+    addTautulli: (url: string, apiKey: string) =>
+      request<{ success: boolean; serverName: string | null }>("/api/admin/tautulli/servers", { method: "POST", body: { url, apiKey } }),
+    updateTautulli: (id: number, url: string, apiKey: string) =>
+      request<{ success: boolean; serverName: string | null }>(`/api/admin/tautulli/servers/${id}`, { method: "PUT", body: { url, apiKey } }),
+    removeTautulli: (id: number) => request<{ success: boolean }>(`/api/admin/tautulli/servers/${id}`, { method: "DELETE" }),
     uploadLogo: (file: File) => {
       const form = new FormData();
       form.append("logo", file);

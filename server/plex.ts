@@ -82,14 +82,14 @@ export const getAccount = async (token: string): Promise<PlexAccount> => {
   return { id: Number(data.id), username: data.username || "", title: data.title || data.username || "", email: data.email || "", thumb: data.thumb || "" };
 };
 
-/** Checks whether the account can access our Plex server; `owned` marks the server owner */
-export const getServerAccess = async (token: string, machineId: string): Promise<{ hasAccess: boolean; owned: boolean }> => {
+/** Checks whether the account can access any of our Plex servers; `owned` marks an owner of one of them */
+export const getServerAccess = async (token: string, machineIds: string[]): Promise<{ hasAccess: boolean; owned: boolean }> => {
   const response = await plexFetch("https://plex.tv/api/v2/resources?includeHttps=1&includeRelay=1", { token });
   if (!response.ok) throw new PlexError("Could not read your Plex servers", 502);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const resources: any[] = await readBody(response);
-  const server = resources.find(
-    (r) => r?.clientIdentifier === machineId && String(r?.provides || "").split(",").includes("server")
+  const servers = resources.filter(
+    (r) => machineIds.includes(r?.clientIdentifier) && String(r?.provides || "").split(",").includes("server")
   );
-  return { hasAccess: Boolean(server), owned: Boolean(server?.owned) };
+  return { hasAccess: servers.length > 0, owned: servers.some((r) => Boolean(r?.owned)) };
 };

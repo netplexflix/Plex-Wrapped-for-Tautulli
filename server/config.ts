@@ -24,8 +24,19 @@ Enjoy reliving your year in entertainment!
 Best regards,
 The {{serverName}} Team`;
 
+/** A Tautulli connected besides the main one (`tautulli`); its stats are combined with the main server's */
+export interface AdditionalTautulli {
+  /** Stable id (1, 2, ...): it namespaces the server's rows and rating keys (see server/servers.ts) */
+  id: number;
+  url: string;
+  apiKey: string;
+  machineId?: string;
+  name?: string;
+}
+
 export interface StoredConfig {
   tautulli?: { url: string; apiKey: string };
+  additionalTautulli: AdditionalTautulli[];
   adminPassword?: string; // scrypt hash
   adminPasswordHash?: string; // legacy (pre-2026.09) client-side hash, upgraded on login
   adminSettings: AdminSettings;
@@ -84,6 +95,17 @@ export const loadConfig = async (): Promise<StoredConfig> => {
   const raw = await readJson<any>(CONFIG_FILE, {});
   const loaded: StoredConfig = {
     tautulli: raw.tautulli?.url && raw.tautulli?.apiKey ? { url: raw.tautulli.url, apiKey: raw.tautulli.apiKey } : undefined,
+    additionalTautulli: (Array.isArray(raw.additionalTautulli) ? raw.additionalTautulli : [])
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      .filter((s: any) => Number.isSafeInteger(s?.id) && s.id > 0 && typeof s.url === "string" && s.url && typeof s.apiKey === "string" && s.apiKey)
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      .map((s: any): AdditionalTautulli => ({
+        id: s.id,
+        url: s.url,
+        apiKey: s.apiKey,
+        ...(typeof s.machineId === "string" && s.machineId ? { machineId: s.machineId } : {}),
+        ...(typeof s.name === "string" && s.name ? { name: s.name } : {}),
+      })),
     adminPassword: raw.adminPassword,
     adminPasswordHash: raw.adminPassword ? undefined : raw.adminPasswordHash,
     adminSettings: normalizeSettings(raw.adminSettings),

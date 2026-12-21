@@ -109,9 +109,8 @@ export const tautulliCall = async <T = unknown>(
 };
 
 /** Fetches a poster/thumbnail through Tautulli's image proxy */
-export const tautulliImage = async (thumb: string, width: number, height: number) => {
-  const conn = connectionOrThrow();
-  const response = await request(conn, "pms_image_proxy", { img: thumb, width, height }, 30_000);
+export const tautulliImage = async (thumb: string, width: number, height: number, conn?: TautulliConnection) => {
+  const response = await request(connectionOrThrow(conn), "pms_image_proxy", { img: thumb, width, height }, 30_000);
   const contentType = response.headers.get("content-type") || "";
   if (!response.ok || !contentType.startsWith("image/")) {
     throw new TautulliError("Image not available", undefined, 404);

@@ -2,6 +2,7 @@
 
 import { dataPath, readJson, writeJsonAtomic } from "./storage";
 import { tautulliCall, TautulliError } from "./tautulli";
+import { connectionFor, fromServerKey, KEY_SPACE } from "./servers";
 import { runtimeSecondsFromDuration, type CreditsLookupResult } from "@/lib/stats";
 
 const FILE = dataPath("metadata-cache.json");
@@ -63,6 +64,21 @@ export const clearMetadataCache = async () => {
 
 export const getMetadataCount = () => Object.keys(entries).length;
 
+/** Drops the entries of an additional server (its rating keys are serverId * KEY_SPACE + key) */
+export const clearMetadataFor = async (serverId: number) => {
+  if (serverId <= 0) return;
+  const inRange = (key: number) => key >= serverId * KEY_SPACE && key < (serverId + 1) * KEY_SPACE;
+  let removed = 0;
+  for (const key of Object.keys(entries)) {
+    if (inRange(Number(key))) {
+      delete entries[key];
+      removed++;
+    }
+  }
+  for (const key of networkFailures.keys()) if (inRange(key)) networkFailures.delete(key);
+  if (removed > 0) await persist();
+};
+
 // Entries from older versions (or cached with duration 0 by the old genre lookup) are refetched
 const isComplete = (entry: MetadataEntry | undefined) => {
   if (!entry || entry.v !== CACHE_VERSION) return false;
@@ -107,9 +123,16 @@ const tagNames = (list: unknown, limit: number): string[] =>
     .filter(Boolean);
 
 const fetchOne = async (ratingKey: number) => {
+  // Keys of additional servers are asked from their own Tautulli, by their original rating key
+  const { serverId, key } = fromServerKey(ratingKey);
+  const conn = serverId === 0 ? undefined : connectionFor(serverId);
+  if (serverId !== 0 && !conn) {
+    networkFailures.set(ratingKey, Date.now()); // the server was disconnected
+    return;
+  }
   try {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const meta = await tautulliCall<any>("get_metadata", { rating_key: ratingKey }, { timeoutMs: 30_000 });
+    const meta = await tautulliCall<any>("get_metadata", { rating_key: key }, { conn, timeoutMs: 30_000 });
     if (!meta || (!meta.rating_key && !meta.title)) {
       entries[ratingKey] = { v: CACHE_VERSION, duration: 0, missing: true, cachedAt: Date.now() };
     } else {

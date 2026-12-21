@@ -1,4 +1,5 @@
-// Local copy of the Tautulli watch history (movies + episodes only)
+// Local copy of the Tautulli watch history (movies + episodes only), combined over every
+// connected Tautulli server (see server/servers.ts)
 //
 // Storage: history-cache.ndjson holds one row per line. Incremental syncs only append
 // new/changed rows (the last line for a row wins); the file is rewritten ("compacted")
@@ -10,7 +11,7 @@ import fsp from "node:fs/promises";
 import readline from "node:readline";
 import { dataPath, readJson, writeJsonAtomic } from "./storage";
 import { tautulliCall, getServerInfo } from "./tautulli";
-import { getConfig, updateConfig } from "./config";
+import { getServers, namespaceRow, recordServerInfo, serverOf, type TautulliServer } from "./servers";
 import { getEventSeconds, getHistoryKey, isVideoContent, normalizeEpochSeconds, parseHistoryRow } from "@/lib/stats";
 import type { TautulliUser, WatchHistory } from "@/types/tautulli";
 
@@ -29,8 +30,11 @@ const KEEP_FIELDS = [
   "reference_id", "row_id", "id", "date", "started", "stopped", "duration", "play_duration", "paused_counter",
   "user_id", "user", "friendly_name", "platform", "ip_address", "media_type", "rating_key", "parent_rating_key",
   "grandparent_rating_key", "full_title", "title", "grandparent_title", "year", "thumb", "group_count", "group_ids",
-  "percent_complete", "watched_status",
+  "percent_complete", "watched_status", "server",
 ] as const;
+
+// Row ids are only unique within one Tautulli, so rows of additional servers carry their server in the key
+const rowKey = (row: WatchHistory) => (row.server ? `${row.server}|${getHistoryKey(row)}` : getHistoryKey(row));
 
 export type StoredUser = Pick<TautulliUser, "user_id" | "username" | "friendly_name" | "thumb" | "email" | "is_active" | "is_admin">;
 
@@ -57,7 +61,9 @@ let version = 0;
 let lastFullSync: number | null = null;
 let lastIncrementalSync: number | null = null;
 let oldestEvent: number | null = null;
-let newestStopped = 0;
+// Per server: each one is synced up to its own newest row
+let rowCountByServer = new Map<number, number>();
+let newestStoppedByServer = new Map<number, number>();
 let supersededLines = 0;
 let loaded = false;
 
@@ -65,18 +71,20 @@ const index = (next: WatchHistory[]) => {
   next.sort((a, b) => getEventSeconds(b) - getEventSeconds(a));
   rows = next;
   byUser = new Map();
+  rowCountByServer = new Map();
+  newestStoppedByServer = new Map();
   let oldest: number | null = null;
-  let stopped = 0;
   for (const row of next) {
     const list = byUser.get(row.user_id);
     if (list) list.push(row);
     else byUser.set(row.user_id, [row]);
     const t = getEventSeconds(row);
     if (t > 0 && (oldest === null || t < oldest)) oldest = t;
-    stopped = Math.max(stopped, normalizeEpochSeconds(row.stopped));
+    const server = serverOf(row);
+    rowCountByServer.set(server, (rowCountByServer.get(server) ?? 0) + 1);
+    newestStoppedByServer.set(server, Math.max(newestStoppedByServer.get(server) ?? 0, normalizeEpochSeconds(row.stopped)));
   }
   oldestEvent = oldest;
-  newestStopped = stopped;
   version++;
 };
 
@@ -142,7 +150,7 @@ export const loadHistory = async () => {
       }
       lines++;
       const row = parsed as unknown as WatchHistory;
-      byKey.set(getHistoryKey(row), row); // later lines win
+      byKey.set(rowKey(row), row); // later lines win
     }
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") console.error("[History] Failed to load cache:", error);
@@ -170,56 +178,71 @@ export const clearHistory = async () => {
 
 // ============ Sync ============
 
-const fetchPage = async (start: number, orderColumn: "started" | "stopped", length: number): Promise<WatchHistory[]> => {
+const fetchPage = async (server: TautulliServer, start: number, orderColumn: "started" | "stopped", length: number): Promise<WatchHistory[]> => {
   const data = await tautulliCall<{ data?: unknown[] }>(
     "get_history",
     { length, start, order_column: orderColumn, order_dir: "desc", include_activity: 0, grouping: 0 },
-    { timeoutMs: 180_000 }
+    { conn: server.conn, timeoutMs: 180_000 }
   );
-  return (data?.data || []).map(parseHistoryRow);
+  return (data?.data || []).map((item) => namespaceRow(parseHistoryRow(item), server.id));
 };
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const toStoredUser = (u: any): StoredUser => ({
+  user_id: Number(u.user_id),
+  username: u.username || "",
+  friendly_name: u.friendly_name || "",
+  thumb: u.user_thumb || u.thumb || "",
+  email: u.email || "",
+  is_active: u.is_active,
+  is_admin: u.is_admin,
+});
+
 const refreshUsersAndServer = async () => {
-  try {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const list = await tautulliCall<any[]>("get_users");
-    users = (list || []).map((u) => ({
-      user_id: Number(u.user_id),
-      username: u.username || "",
-      friendly_name: u.friendly_name || "",
-      thumb: u.user_thumb || u.thumb || "",
-      email: u.email || "",
-      is_active: u.is_active,
-      is_admin: u.is_admin,
-    }));
-  } catch (error) {
-    console.error("[History] Failed to refresh users:", (error as Error).message);
-  }
-  try {
-    const info = await getServerInfo();
-    const current = getConfig().plexServer;
-    if (info.pms_identifier && (current?.machineId !== info.pms_identifier || current?.name !== info.pms_name)) {
-      await updateConfig((c) => {
-        c.plexServer = { machineId: info.pms_identifier!, name: info.pms_name || "Plex Server" };
-      });
+  const servers = getServers();
+  const label = (server: TautulliServer) => (servers.length > 1 ? ` (${server.name})` : "");
+
+  // Tautulli user ids are Plex account ids: someone on several servers is one viewer (the first server's details win)
+  const merged = new Map<number, StoredUser>();
+  let complete = true;
+  for (const server of servers) {
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const list = await tautulliCall<any[]>("get_users", {}, { conn: server.conn });
+      for (const user of (list || []).map(toStoredUser)) {
+        if (!merged.has(user.user_id)) merged.set(user.user_id, user);
+      }
+    } catch (error) {
+      complete = false;
+      console.error(`[History] Failed to refresh users${label(server)}:`, (error as Error).message);
     }
-  } catch (error) {
-    console.error("[History] Failed to refresh server info:", (error as Error).message);
+  }
+  // Users of a server that couldn't be reached are kept
+  if (complete) users = [...merged.values()];
+  else if (merged.size > 0) users = [...merged.values(), ...users.filter((u) => !merged.has(u.user_id))];
+
+  for (const server of servers) {
+    try {
+      await recordServerInfo(server.id, await getServerInfo(server.conn));
+    } catch (error) {
+      console.error(`[History] Failed to refresh server info${label(server)}:`, (error as Error).message);
+    }
   }
 };
 
 export type SyncProgress = (fetchedRows: number) => void;
 
-const fullSync = async (onProgress?: SyncProgress) => {
+// Re-reads one server's whole history and replaces that server's rows
+const fullSync = async (server: TautulliServer, onProgress?: SyncProgress) => {
   const collected = new Map<string, WatchHistory>();
   const seen = new Set<string>();
   let start = 0;
   while (start < MAX_ROWS) {
-    const page = await fetchPage(start, "started", PAGE_SIZE);
+    const page = await fetchPage(server, start, "started", PAGE_SIZE);
     if (page.length === 0) break;
     let added = 0;
     for (const row of page) {
-      const key = getHistoryKey(row);
+      const key = rowKey(row);
       if (seen.has(key)) continue;
       seen.add(key);
       added++;
@@ -233,7 +256,11 @@ const fullSync = async (onProgress?: SyncProgress) => {
   // Work out what actually changed (new, edited or deleted rows) so only affected reports are rebuilt
   const changedRows: WatchHistory[] = [];
   const previous = new Map<string, WatchHistory>();
-  for (const row of rows) previous.set(getHistoryKey(row), row);
+  const otherServers: WatchHistory[] = [];
+  for (const row of rows) {
+    if (serverOf(row) === server.id) previous.set(rowKey(row), row);
+    else otherServers.push(row);
+  }
   for (const [key, row] of collected) {
     const old = previous.get(key);
     if (!old) changedRows.push(row);
@@ -243,16 +270,16 @@ const fullSync = async (onProgress?: SyncProgress) => {
   const deleted = previous.size;
   changedRows.push(...previous.values());
 
-  if (changedRows.length > 0) index([...collected.values()]);
+  if (changedRows.length > 0) index([...otherServers, ...collected.values()]);
   if (changedRows.length > 0 || supersededLines > 0) await rewriteRows();
   return { changedRows, fetched: seen.size, deleted };
 };
 
-// Reads rows newest-stopped-first until it overlaps what's stored; only new or changed rows are kept
-const incrementalSync = async (onProgress?: SyncProgress) => {
+// Reads one server's rows newest-stopped-first until it overlaps what's stored; only new or changed rows are kept
+const incrementalSync = async (server: TautulliServer, onProgress?: SyncProgress) => {
   const collected = new Map<string, WatchHistory>();
-  for (const row of rows) collected.set(getHistoryKey(row), row);
-  const cutoff = newestStopped - INCREMENTAL_OVERLAP;
+  for (const row of rows) collected.set(rowKey(row), row);
+  const cutoff = (newestStoppedByServer.get(server.id) ?? 0) - INCREMENTAL_OVERLAP;
 
   const seen = new Set<string>();
   const changedRows: WatchHistory[] = [];
@@ -260,11 +287,11 @@ const incrementalSync = async (onProgress?: SyncProgress) => {
   let replaced = 0;
   let start = 0;
   while (start < MAX_ROWS) {
-    const page = await fetchPage(start, "stopped", INCREMENTAL_PAGE_SIZE);
+    const page = await fetchPage(server, start, "stopped", INCREMENTAL_PAGE_SIZE);
     if (page.length === 0) break;
     let added = 0;
     for (const row of page) {
-      const key = getHistoryKey(row);
+      const key = rowKey(row);
       if (seen.has(key)) continue;
       seen.add(key);
       added++;
@@ -297,37 +324,75 @@ const incrementalSync = async (onProgress?: SyncProgress) => {
   return { changedRows: affectedRows, fetched: seen.size, newRows: changedRows.length - replaced, updatedRows: replaced };
 };
 
+// Drops the rows of servers that were disconnected (or replaced by another Plex server)
+const dropRemovedServers = async (servers: TautulliServer[]): Promise<WatchHistory[]> => {
+  const ids = new Set(servers.map((s) => s.id));
+  const removed = rows.filter((row) => !ids.has(serverOf(row)));
+  if (removed.length === 0) return [];
+  index(rows.filter((row) => ids.has(serverOf(row))));
+  await rewriteRows();
+  console.log(`[History] Removed ${removed.length} rows of disconnected servers`);
+  return removed;
+};
+
 export interface SyncResult {
   /** Rows that were added, edited (old and new version) or deleted */
   changedRows: WatchHistory[];
+  /** Servers that couldn't be synced, as "<name>: <message>" (only when other servers could be); their rows are kept */
+  errors: string[];
 }
 
 let syncPromise: Promise<SyncResult> | null = null;
 
 /**
+ * Syncs every connected server, one after the other.
  * Full: re-reads the entire history (also picks up rows deleted/edited in Tautulli).
- * Incremental: only fetches sessions that stopped since the last sync.
+ * Incremental: only fetches sessions that stopped since the last sync. A server without
+ * any rows yet (e.g. one that was just added) is always read in full.
  */
 export const syncHistory = (mode: "full" | "incremental", onProgress?: SyncProgress): Promise<SyncResult> => {
   if (syncPromise) return syncPromise;
   syncPromise = (async () => {
-    const incremental = mode === "incremental" && rows.length > 0;
-    const result = incremental ? await incrementalSync(onProgress) : await fullSync(onProgress);
+    const servers = getServers();
+    const changedRows = await dropRemovedServers(servers);
+    const errors: string[] = [];
+    let allFull = true;
+    let fetched = 0;
+
+    for (const server of servers) {
+      const label = servers.length > 1 ? `[History] ${server.name}:` : "[History]";
+      const incremental = mode === "incremental" && (rowCountByServer.get(server.id) ?? 0) > 0;
+      const progress = onProgress && ((n: number) => onProgress(fetched + n));
+      try {
+        if (incremental) {
+          allFull = false;
+          const r = await incrementalSync(server, progress);
+          fetched += r.fetched;
+          changedRows.push(...r.changedRows);
+          console.log(`${label} Incremental sync: ${r.newRows} new, ${r.updatedRows} updated (${r.fetched} rows checked, ${rows.length} total)`);
+        } else {
+          const r = await fullSync(server, progress);
+          fetched += r.fetched;
+          changedRows.push(...r.changedRows);
+          const count = rowCountByServer.get(server.id) ?? 0;
+          console.log(`${label} Full sync done: ${count} rows, ${r.changedRows.length} changed, ${r.deleted} deleted (${r.fetched} fetched)`);
+        }
+      } catch (error) {
+        // With a single server the sync fails as a whole, as it always did
+        if (servers.length === 1) throw error;
+        allFull = false;
+        errors.push(`${server.name}: ${(error as Error).message}`);
+        console.error(`${label} Sync failed:`, (error as Error).message);
+      }
+    }
+    if (servers.length > 0 && errors.length === servers.length) throw new Error(errors.join("; "));
 
     const now = Date.now();
     lastIncrementalSync = now;
-    if (!incremental) lastFullSync = now;
+    if (allFull) lastFullSync = now;
     await refreshUsersAndServer();
     await saveMeta();
-
-    if (incremental) {
-      const r = result as Awaited<ReturnType<typeof incrementalSync>>;
-      console.log(`[History] Incremental sync: ${r.newRows} new, ${r.updatedRows} updated (${r.fetched} rows checked, ${rows.length} total)`);
-    } else {
-      const r = result as Awaited<ReturnType<typeof fullSync>>;
-      console.log(`[History] Full sync done: ${rows.length} rows, ${r.changedRows.length} changed, ${r.deleted} deleted (${r.fetched} fetched)`);
-    }
-    return { changedRows: result.changedRows };
+    return { changedRows, errors };
   })().finally(() => {
     syncPromise = null;
   });
