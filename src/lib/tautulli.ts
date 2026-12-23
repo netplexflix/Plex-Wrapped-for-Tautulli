@@ -28,3 +28,7 @@ export const formatDuration = (seconds: number): string => {
 export const formatHours = (seconds: number): number => {
   return Math.round((seconds / 3600) * 10) / 10;
 };
+
+/** The year to show below a month's bar (the past 12 months run into the next year): on the first bar and each January */
+export const monthYearLabel = (month: { month: string; year?: number }, index: number): string =>
+  month.year !== undefined && (index === 0 || month.month === "Jan") ? String(month.year) : "";

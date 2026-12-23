@@ -651,6 +651,8 @@ export const ImageExportDialog = ({
               stats={renderData.stats}
               yearSelection={yearSelection}
               geoLocations={renderData.geoLocations}
+              oldestYear={oldestYear}
+              isGroup={renderData.user.user_id === ALL_USERS_ID}
               onReady={handleRenderReady}
             />
           </div>
@@ -665,6 +667,8 @@ export const ImageExportDialog = ({
               stats={renderData.stats}
               yearSelection={yearSelection}
               geoLocations={renderData.geoLocations}
+              oldestYear={oldestYear}
+              isGroup={renderData.user.user_id === ALL_USERS_ID}
               onReady={handleRenderReady}
             />
           </div>

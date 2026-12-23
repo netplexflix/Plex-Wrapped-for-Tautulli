@@ -167,13 +167,33 @@ export const lookupIps = (ips: Iterable<string>, onProgress?: (done: number, tot
   return next;
 };
 
-/** Streaming locations for a set of history rows. Raw IPs never leave the server. */
+/**
+ * Streaming locations for a set of history rows. Raw IPs never leave the server.
+ * Without `includeDates` only the number of sessions per city is returned: no dates or names, and
+ * nothing that tells separate connections (households) in a city apart.
+ */
 export const buildLocations = async (
   history: WatchHistory[],
-  options: { timeZone: string; includeNames: boolean }
+  options: { timeZone: string; includeNames: boolean; includeDates: boolean }
 ): Promise<{ locations: StreamingLocation[]; totalIPs: number }> => {
-  const ipData = extractUniqueIPs(history, options);
+  const { timeZone, includeNames, includeDates } = options;
+  const ipData = extractUniqueIPs(history, { timeZone, includeNames });
   await lookupIps(ipData.keys());
+
+  if (!includeDates) {
+    const cities = new Map<string, StreamingLocation>();
+    for (const [ip, data] of ipData) {
+      const entry = entries[ip];
+      if (!entry || entry.failed) continue;
+      const { city, region, country, countryCode, lat, lon } = entry;
+      const key = [city, region, countryCode || country].join("|");
+      const known = cities.get(key);
+      if (known) known.sessionCount += data.count;
+      else cities.set(key, { ip: `loc-${cities.size}`, city, region, country, countryCode, lat, lon, sessionCount: data.count });
+    }
+    // The page only needs to know whether there was anything to locate, not how many connections
+    return { locations: [...cities.values()], totalIPs: Math.min(ipData.size, 1) };
+  }
 
   const locations: StreamingLocation[] = [];
   let i = 0;

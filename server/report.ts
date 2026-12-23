@@ -61,6 +61,10 @@ const MEMO_SIZE = 5000;
 // A ranking is only shown when at least this many people watched something in the period
 const MIN_RANK_VIEWERS = 3;
 
+// The history may start this much later than the period it is compared with (nobody watched
+// anything in the first days). Later than that, part of the period is missing.
+const MAX_HISTORY_GAP_SECONDS = 14 * 24 * 3600;
+
 interface MemoEntry {
   json: string;
   userId: number | null;
@@ -170,7 +174,12 @@ const compute = async (userId: number | null, period: string, tz: string): Promi
 
   // What each viewer had already finished, so returning to an old favourite counts as rewatching
   const finishedBefore = finishedViewingsOf(rowsInRange(userId, 0, start - 1));
-  const stats = calculateWrappedStats(rows, tz, { rankByViewers: userId === null, finishedBefore });
+  const stats = calculateWrappedStats(rows, tz, {
+    rankByViewers: userId === null,
+    finishedBefore,
+    // The past 12 months run from one year into the next: their months are listed in order
+    monthRange: period === "rolling" ? { start, end } : undefined,
+  });
   const { movieEntries, showEntries } = selectMetadataTargets(rows);
   const creditKeys = [...movieEntries, ...showEntries].map(([key]) => key);
   await ensureWithLimit(creditKeys);
@@ -293,7 +302,8 @@ const buildTimeline = async (userId: number | null, tz: string) => {
 };
 
 // The same stretch of time one year earlier. A period that is still running (the current
-// year) is compared up to today's date, not against a whole year.
+// year) is compared up to today's date, not against a whole year. There is no comparison when
+// the history starts partway through that stretch: less would seem to have been watched than was.
 const buildPrevious = async (userId: number | null, period: string, tz: string): Promise<PreviousPeriod | null> => {
   const { start, end } = getPeriodRange(period, tz);
   const shownEnd = Math.min(end, Math.floor(Date.now() / 1000));
@@ -304,6 +314,8 @@ const buildPrevious = async (userId: number | null, period: string, tz: string):
       : wallTimeToEpoch(p.year - 1, p.month, p.day, 0, 0, 0, tz);
   };
   const prevStart = yearEarlier(start, false);
+  const oldest = getOldestEvent();
+  if (!oldest || oldest > prevStart + MAX_HISTORY_GAP_SECONDS) return null;
   // The past 12 months run up to today, so the 12 months before end right where they start
   const prevEnd = period === "rolling" ? start - 1 : yearEarlier(shownEnd, true);
 
@@ -350,5 +362,9 @@ export const buildReport = async (userId: number | null, period: string, tz: str
   return `${report.slice(0, -1)},${extras}}`;
 };
 
-export const buildReportLocations = (userId: number | null, period: string, tz: string, includeNames: boolean): Promise<LocationsResponse> =>
-  buildLocations(rowsInPeriod(userId, period, tz), { timeZone: tz, includeNames });
+export const buildReportLocations = (
+  userId: number | null,
+  period: string,
+  tz: string,
+  access: { includeNames: boolean; includeDates: boolean }
+): Promise<LocationsResponse> => buildLocations(rowsInPeriod(userId, period, tz), { timeZone: tz, ...access });

@@ -107,7 +107,12 @@ export const hasUnresolvedMetadata = (ratingKeys: Iterable<number>) => {
 export const getCredits = (ratingKey: number): CreditsLookupResult | null => {
   const entry = entries[ratingKey];
   if (!entry || entry.missing) return null;
-  return { genres: entry.genres ?? [], actors: entry.actors ?? [], directors: entry.directors ?? [] };
+  return {
+    genres: entry.genres ?? [],
+    actors: entry.actors ?? [],
+    directors: entry.directors ?? [],
+    runtimeSeconds: runtimeSecondsFromDuration(entry.duration),
+  };
 };
 
 export const getRuntimeSeconds = (ratingKey: number): number | null => {

@@ -341,8 +341,12 @@ api.get("/report/locations", async (req, res) => {
   if (!getSettings().enableGeolocation) return fail(res, 404, "Streaming locations are disabled");
   const params = reportParams(req, res);
   if (!params) return;
-  const includeNames = getSessionInfo(req).canViewAnyone;
-  res.json(await buildReportLocations(params.target, params.period, params.tz, includeNames));
+  // Not canViewAnyone: that is everyone in Regular mode. Who watched where and when is for the admin
+  // and the server owner; signed-in viewers get the dates of their own sessions.
+  const { viewer, isAdmin: admin } = getSessionInfo(req);
+  const includeNames = admin || Boolean(viewer?.owner);
+  const includeDates = includeNames || (viewer !== null && viewer.userId === params.target);
+  res.json(await buildReportLocations(params.target, params.period, params.tz, { includeNames, includeDates }));
 });
 
 api.get("/image", async (req, res) => {

@@ -16,15 +16,14 @@ interface TopMediaProps {
   skipAnimations?: boolean;
 }
 
-// Everything in the top 5 except #1 (the list's first entry is the top title itself)
-const others = <T extends { title: string }>(list: T[], top: { title: string }) =>
-  list.filter((item) => item.title !== top.title).slice(0, 4);
+// Places 2-5 (the list's first entry is the top title itself). Not by title: remakes share theirs.
+const others = <T,>(list: T[]) => list.slice(1, 5);
 
 export const TopMedia = ({ topMovie, topShow, topMovies = [], topShows = [], showViewers = false, skipAnimations = false }: TopMediaProps) => {
   const viewers = (count: number) => (showViewers ? ` · ${count} ${count === 1 ? "viewer" : "viewers"}` : "");
 
   const movieRunnersUp: RunnerUp[] = topMovie
-    ? others(topMovies, topMovie).map((movie) => ({
+    ? others(topMovies).map((movie) => ({
         title: movie.title,
         detail: `${movie.year}${viewers(movie.userCount)}`,
         totalTime: movie.totalTime,
@@ -33,7 +32,7 @@ export const TopMedia = ({ topMovie, topShow, topMovies = [], topShows = [], sho
       }))
     : [];
   const showRunnersUp: RunnerUp[] = topShow
-    ? others(topShows, topShow).map((show) => ({
+    ? others(topShows).map((show) => ({
         title: show.title,
         detail: `${show.episodeCount} episodes${viewers(show.userCount)}`,
         totalTime: show.totalTime,

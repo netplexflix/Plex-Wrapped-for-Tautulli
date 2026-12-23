@@ -15,6 +15,12 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@fontsource-variable/bricolage-grotesque": "^5.3.2",
+    "@fontsource-variable/plus-jakarta-sans": "^5.3.1",
+    "@fontsource/archivo-black": "^5.3.1",
+    "@fontsource/kanit": "^5.3.1",
+    "@fontsource/permanent-marker": "^5.3.1",
+    "@fontsource/vt323": "^5.3.1",
     "@hookform/resolvers": "^3.10.0",
     "@radix-ui/react-accordion": "^1.2.11",
     "@radix-ui/react-alert-dialog": "^1.1.14",

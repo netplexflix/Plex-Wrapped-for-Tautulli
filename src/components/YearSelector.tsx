@@ -43,6 +43,14 @@ export const getYearsCount = (oldestYear?: number): number => {
   return currentYear - oldestYear + 1;
 };
 
+/** "In 2024 you watched": the period as the start of a sentence; everyone's report (`isGroup`) says "everyone" */
+export const periodPhrase = (selection: YearSelection, yearsCount: number, isGroup = false): string => {
+  const who = isGroup ? "everyone" : "you";
+  if (selection.type === "rolling") return `In the past 12 months ${who} watched`;
+  if (selection.type === "alltime") return yearsCount > 1 ? `Over the past ${yearsCount} years ${who} watched` : `So far ${who} watched`;
+  return selection.year === new Date().getFullYear() ? `This year ${who} watched` : `In ${selection.year} ${who} watched`;
+};
+
 export const YearSelector = ({
   selection,
   onSelectionChange,

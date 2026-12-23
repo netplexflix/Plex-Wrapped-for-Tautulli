@@ -34,7 +34,7 @@ export const DEFAULT_ADMIN_SETTINGS: AdminSettings = {
   accessMode: "regular",
   allowAllUsers: false,
   passwordProtectUsers: false,
-  normalizeTautulliAnomalies: false,
+  normalizeTautulliAnomalies: true, // For new installs; existing ones keep what they had (server/config.ts)
   useCustomTitle: false,
   customTitle: "Plex Wrapped",
   useCustomLogo: false,

@@ -68,7 +68,8 @@ export const normalizeSettings = (raw: any): AdminSettings => {
     accessMode,
     allowAllUsers: Boolean(s.allowAllUsers ?? s.allowAllUsersInDiscreetMode ?? false),
     passwordProtectUsers: Boolean(s.passwordProtectUsers),
-    normalizeTautulliAnomalies: Boolean(s.normalizeTautulliAnomalies),
+    // On by default, but only for new installs: settings saved without it had it off
+    normalizeTautulliAnomalies: raw && typeof raw === "object" ? Boolean(s.normalizeTautulliAnomalies) : DEFAULT_ADMIN_SETTINGS.normalizeTautulliAnomalies,
     useCustomTitle: Boolean(s.useCustomTitle),
     customTitle: typeof s.customTitle === "string" && s.customTitle ? s.customTitle.slice(0, 100) : DEFAULT_ADMIN_SETTINGS.customTitle,
     useCustomLogo: Boolean(s.useCustomLogo),

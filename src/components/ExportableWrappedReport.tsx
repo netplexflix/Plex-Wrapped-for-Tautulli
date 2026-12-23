@@ -2,8 +2,8 @@
 
 import { useEffect } from "react";
 import { TautulliUser, WrappedStats, StreamingLocation } from "@/types/tautulli";
-import { YearSelection, getDisplayYear, getYearsCount } from "./YearSelector";
-import { formatHours, getImageUrl } from "@/lib/tautulli";
+import { YearSelection, getDisplayYear, getYearsCount, periodPhrase } from "./YearSelector";
+import { formatHours, getImageUrl, monthYearLabel } from "@/lib/tautulli";
 import { describePersonality, isGroupPersonality, personalityDef, personalityLabel } from "@/lib/personality";
 import { Clock, Film, Tv, Play, Calendar, Flame, Moon, Star, Clapperboard, Users, Smartphone, Trophy, Sparkles, CalendarDays, Sunrise, Globe, MapPin } from "lucide-react";
 import { getServerAdminSettings } from "@/lib/serverConfig";
@@ -43,6 +43,10 @@ interface ExportableWrappedReportProps {
   stats: WrappedStats;
   yearSelection: YearSelection;
   geoLocations?: StreamingLocation[];
+  /** First year with history, for the all-time report */
+  oldestYear?: number;
+  /** Everyone's combined report */
+  isGroup?: boolean;
   onReady?: () => void;
 }
 
@@ -53,6 +57,8 @@ export const ExportableWrappedReport = ({
   stats,
   yearSelection,
   geoLocations = [],
+  oldestYear,
+  isGroup = false,
   onReady,
 }: ExportableWrappedReportProps) => {
   const displayName = user.friendly_name || user.username;
@@ -61,8 +67,6 @@ export const ExportableWrappedReport = ({
   const title = adminSettings.useCustomTitle && adminSettings.customTitle 
     ? adminSettings.customTitle 
     : 'Plex Wrapped';
-  const isAllTime = yearSelection.type === 'alltime';
-  const yearsCount = getYearsCount();
 
   const hours = formatHours(stats.totalWatchTime);
   const days = Math.floor(hours / 24);
@@ -158,7 +162,7 @@ export const ExportableWrappedReport = ({
             <Clock size={32} color={colors.cyan} />
           </div>
           <p style={{ color: colors.textMuted, fontSize: '16px', marginBottom: '8px' }}>
-            {isAllTime && yearsCount > 1 ? `The past ${yearsCount} years you watched` : 'This year you watched'}
+            {periodPhrase(yearSelection, getYearsCount(oldestYear), isGroup)}
           </p>
           <div style={{ fontSize: '64px', fontWeight: 800, lineHeight: 1, color: colors.cyan }}>
             {hours}h
@@ -264,7 +268,7 @@ export const ExportableWrappedReport = ({
                   {rest.length > 0 && (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginTop: '16px', paddingTop: '16px', borderTop: '1px solid rgba(255,255,255,0.08)' }}>
                       {rest.map((item, i) => (
-                        <div key={item.title} style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                        <div key={i} style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                           <span style={{ fontSize: '16px', fontWeight: 700, color: colors.purple, width: '28px', flexShrink: 0 }}>#{i + 2}</span>
                           <span style={{ flex: 1, fontSize: '15px', color: colors.text }}>{item.title}</span>
                           <span style={{ fontSize: '13px', color: colors.textMuted, flexShrink: 0 }}>{item.short}</span>
@@ -285,12 +289,12 @@ export const ExportableWrappedReport = ({
               <span style={{ fontSize: '18px', fontWeight: 600, color: colors.text }}>Monthly Trends</span>
             </div>
             <div style={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', height: '160px', gap: '4px' }}>
-              {stats.watchByMonth.map((month) => {
+              {stats.watchByMonth.map((month, idx) => {
                 const maxHours = Math.max(...stats.watchByMonth.map(m => m.hours), 1);
                 const heightPct = maxHours > 0 ? (month.hours / maxHours) * 100 : 0;
                 const barHeight = month.hours > 0 ? Math.max(heightPct, 5) : 2;
                 return (
-                  <div key={month.month} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', flex: 1, height: '100%' }}>
+                  <div key={idx} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', flex: 1, height: '100%' }}>
                     <span style={{ fontSize: '9px', color: colors.textMuted, marginBottom: '4px', fontWeight: 500 }}>
                       {month.hours.toFixed(1)}h
                     </span>
@@ -307,6 +311,9 @@ export const ExportableWrappedReport = ({
                     <span style={{ fontSize: '10px', color: colors.textMuted, marginTop: '6px' }}>
                       {month.month.slice(0, 3)}
                     </span>
+                    {month.year !== undefined && (
+                      <span style={{ fontSize: '10px', height: '12px', color: colors.textMuted }}>{monthYearLabel(month, idx)}</span>
+                    )}
                   </div>
                 );
               })}

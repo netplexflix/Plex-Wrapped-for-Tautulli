@@ -2,7 +2,7 @@
 
 import { useEffect, useState, useCallback, useRef } from "react";
 import { motion, useInView, useReducedMotion, useScroll, useTransform } from "framer-motion";
-import { RefreshCw, Settings, X, Shield, LogOut, Database, MonitorSmartphone, Share } from "lucide-react";
+import { RefreshCw, Settings, X, Shield, LogOut, Database, MonitorSmartphone, Share, AlertCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { UserSelector } from "./UserSelector";
@@ -79,6 +79,10 @@ export const WrappedReport = ({ publicConfig, session, onRefresh }: WrappedRepor
     year: getDefaultYear(adminSettings.currentYearFrom),
   });
   const [report, setReport] = useState<ReportResponse | null>(null);
+  // Why the last request failed; there's no report then
+  const [loadError, setLoadError] = useState<string | null>(null);
+  // Kept when a request fails, so the year picker keeps its years
+  const [oldestYear, setOldestYear] = useState<number | undefined>();
   const [building, setBuilding] = useState<BuildingResponse | null>(null);
   const [retryTick, setRetryTick] = useState(0);
   const [isLoading, setIsLoading] = useState(false);
@@ -105,7 +109,6 @@ export const WrappedReport = ({ publicConfig, session, onRefresh }: WrappedRepor
   const heroInView = useInView(heroRef);
 
   const stats = report?.stats ?? null;
-  const oldestYear = report?.oldestYear ?? undefined;
   const period = toPeriod(yearSelection);
 
   // Everyone's stats can be shown to privileged viewers, or to anyone when "All Users" is allowed
@@ -128,6 +131,7 @@ export const WrappedReport = ({ publicConfig, session, onRefresh }: WrappedRepor
     const query = { user: selectedUserId ?? ("all" as const), period };
 
     setIsLoading(true);
+    setLoadError(null);
     setGeoLocations([]);
     setGeoTotalIPs(0);
     setGeoLoading(false);
@@ -137,6 +141,7 @@ export const WrappedReport = ({ publicConfig, session, onRefresh }: WrappedRepor
       if (requestId !== requestIdRef.current) return;
       setBuilding(null);
       setReport(result);
+      setOldestYear(result.oldestYear ?? undefined);
       setIsLoading(false);
 
       if (adminSettings.enableGeolocation) {
@@ -162,6 +167,8 @@ export const WrappedReport = ({ publicConfig, session, onRefresh }: WrappedRepor
         return;
       }
       setBuilding(null);
+      // The report on screen is of the previous choice: never show it under the new name or year
+      setReport(null);
       if (error instanceof ApiError && error.status === 401) {
         if (error.data?.needsLogin) {
           onRefresh();
@@ -171,12 +178,13 @@ export const WrappedReport = ({ publicConfig, session, onRefresh }: WrappedRepor
           toast.error("Please enter your username and password");
           setSelectedUserId(null);
           setOwnUserId(null);
-          setReport(null);
           setShowControls(true);
           return;
         }
       }
-      toast.error(error instanceof ApiError ? error.message : "Failed to load watch history");
+      const message = error instanceof ApiError ? error.message : "The server couldn't be reached.";
+      setLoadError(message);
+      toast.error(message);
       console.error(error);
     }
   }, [canLoad, selectedUserId, period, adminSettings.enableGeolocation, onRefresh]);
@@ -267,6 +275,7 @@ export const WrappedReport = ({ publicConfig, session, onRefresh }: WrappedRepor
             stats={stats}
             yearSelection={yearSelection}
             geoLocations={adminSettings.enableGeolocation ? geoLocations : []}
+            oldestYear={oldestYear}
             onReady={() => {
               setTimeout(resolve, 500);
             }}
@@ -674,8 +683,9 @@ export const WrappedReport = ({ publicConfig, session, onRefresh }: WrappedRepor
                 totalMovies={stats.totalMovies}
                 totalShows={stats.totalShows}
                 totalEpisodes={stats.totalEpisodes}
-                isAllTime={isAllTime}
+                selection={yearSelection}
                 yearsCount={yearsCount}
+                isGroup={selectedUserId === null}
                 rank={report?.rank}
                 activeUsers={selectedUserId === null ? stats.activeUsers : undefined}
               />
@@ -803,6 +813,24 @@ export const WrappedReport = ({ publicConfig, session, onRefresh }: WrappedRepor
             onExport={handleExportSlides}
           />
         </>
+      ) : loadError ? (
+        <div className="min-h-screen flex items-center justify-center">
+          <div className="text-center stat-card max-w-md mx-4" role="alert">
+            <AlertCircle className="w-10 h-10 text-primary mx-auto mb-4" />
+            <p className="text-foreground text-lg font-semibold mb-2">These stats couldn't be loaded</p>
+            <p className="text-muted-foreground mb-4 break-words">{loadError}</p>
+            <div className="flex flex-wrap justify-center gap-2">
+              <Button onClick={loadStats}>
+                <RefreshCw className="w-4 h-4 mr-2" />
+                Try again
+              </Button>
+              <Button onClick={() => setShowControls(true)} variant="outline">
+                <Settings className="w-4 h-4 mr-2" />
+                Open Settings
+              </Button>
+            </div>
+          </div>
+        </div>
       ) : !showWelcomeScreen && report ? (
         <div className="min-h-screen flex items-center justify-center">
           <div className="text-center stat-card max-w-md mx-4">

@@ -45,7 +45,7 @@ export const RunnersUp = ({ type, items, maxTime }: {
       <div className="space-y-1">
         {items.map((row, index) => (
           <motion.div
-            key={row.title}
+            key={`${row.title}-${row.detail}`}
             initial={{ opacity: 0, y: -12 }}
             whileInView={{ opacity: 1, y: 0 }}
             viewport={VIEWPORT}

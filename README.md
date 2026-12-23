@@ -67,14 +67,14 @@ Choose how visitors reach their stats in the Admin Panel (`Settings` tab):
 
 ### Optional Settings
 
-- **Normalize Tautulli Anomalies:** Fixes duration anomalies found in Tautulli history by capping watch times to actual runtime.
+- **Normalize Tautulli Anomalies:** Fixes duration anomalies found in Tautulli history by capping watch times to actual runtime. On by default for new installs.
 > [!NOTE]
 > When not closed correctly, sessions in Tautulli can keep 'counting', resulting in sometimes days or weeks worth of 'watch history' for a single session.
 > This option detects such anomalies and normalizes the session durations to the runtime of the item that was watched.
 > To check if you have such anomalies you can check your history tab in Tautulli and sort by duration and look for unrealistically high values:
 > 
 > <img width="1916" height="316" alt="image" src="https://github.com/user-attachments/assets/6fe10045-d270-42f7-8c7a-cd76ac585f4b" />
-- **Streaming Locations:** Will show a globe of where streaming sessions originated from. Click on a location to see most recent sessions (admin only).
+- **Streaming Locations:** Will show a globe of where streaming sessions originated from. Click on a location to see its most recent sessions: the admin and the Plex server owner see who watched and when, and viewers who are signed in see the dates in their own report. Everyone else only sees the number of streams per city.
 - **Show Leaderboard:** Will show a user leaderboard in the "All Users" web report.
 - **Show Viewer Ranking:** Tells viewers in the top half how their watch time ranks on your server (e.g. "You watched more than 82% of viewers on this server"). Viewers in the bottom half don't see a ranking.
 - **Default Year:** Reports open by default on the previous year until this date (December 1st by default), then on the current year. Visitors can always pick another year from the settings.

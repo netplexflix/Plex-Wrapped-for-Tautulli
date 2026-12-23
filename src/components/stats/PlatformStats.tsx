@@ -1,5 +1,5 @@
 import { motion } from "framer-motion";
-import { Tv, Smartphone, Monitor, Tablet, Gamepad2, HelpCircle } from "lucide-react";
+import { Tv, Smartphone, Monitor, Tablet, Gamepad2, HelpCircle, type LucideIcon } from "lucide-react";
 import { StatCard } from "./StatCard";
 import { EASE_OUT_EXPO, VIEWPORT } from "@/lib/motion";
 
@@ -7,24 +7,21 @@ interface PlatformStatsProps {
   platforms: { name: string; count: number; percentage: number }[];
 }
 
+// The first match counts, so the order matters: TVs come first, because "Chromecast", "webOS" and
+// "Android TV" also contain the name of a browser or phone. Plain "Android" can be a TV too, but
+// Tautulli's platform name doesn't tell.
+const PLATFORM_ICONS: [RegExp, LucideIcon][] = [
+  [/tv|chromecast|webos|netcast|tizen|samsung|vidaa|vewd|roku|bravia/, Tv],
+  [/playstation|xbox|nintendo/, Gamepad2],
+  [/ipad|tablet|kindle/, Tablet],
+  [/android|ios|iphone|mobile/, Smartphone],
+  [/windows|mac|osx|linux|chrome|edge|firefox|safari|opera|explorer|web/, Monitor],
+];
+
 const getPlatformIcon = (platform: string) => {
-  const lower = platform.toLowerCase();
-  if (lower.includes('chrome') || lower.includes('firefox') || lower.includes('safari') || lower.includes('web')) {
-    return <Monitor className="w-5 h-5" />;
-  }
-  if (lower.includes('android') || lower.includes('ios') || lower.includes('iphone') || lower.includes('mobile')) {
-    return <Smartphone className="w-5 h-5" />;
-  }
-  if (lower.includes('tv') || lower.includes('roku') || lower.includes('fire') || lower.includes('apple tv') || lower.includes('chromecast')) {
-    return <Tv className="w-5 h-5" />;
-  }
-  if (lower.includes('ipad') || lower.includes('tablet')) {
-    return <Tablet className="w-5 h-5" />;
-  }
-  if (lower.includes('playstation') || lower.includes('xbox') || lower.includes('nintendo')) {
-    return <Gamepad2 className="w-5 h-5" />;
-  }
-  return <HelpCircle className="w-5 h-5" />;
+  const name = platform.toLowerCase();
+  const Icon = PLATFORM_ICONS.find(([pattern]) => pattern.test(name))?.[1] ?? HelpCircle;
+  return <Icon className="w-5 h-5" />;
 };
 
 const getGradient = (index: number) => {

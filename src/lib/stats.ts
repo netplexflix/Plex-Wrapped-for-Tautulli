@@ -253,23 +253,85 @@ export const bannerOf = (h: WatchHistory) => `/library/metadata/${h.rating_key}/
 export const totalWatchSeconds = (history: WatchHistory[]) =>
   history.reduce((sum, h) => (isVideoContent(h.media_type) ? sum + getSessionSeconds(h) : sum), 0);
 
-/** Watch time and counts, counted the same way as the totals of calculateWrappedStats */
-export const summarizeHistory = (history: WatchHistory[]) => {
-  const movies = new Set<number>();
-  const shows = new Set<number>();
-  let episodes = 0;
-  let watchTime = 0;
-  for (const h of history) {
-    if (!isVideoContent(h.media_type)) continue;
-    watchTime += getSessionSeconds(h);
-    if (h.media_type === "movie") {
-      movies.add(h.rating_key);
-    } else {
-      episodes++;
-      shows.add(h.grandparent_rating_key);
+/**
+ * Identifies one play. Tautulli stores a row for every sitting: pausing and resuming later adds
+ * rows with the same reference id, which Tautulli's own history shows as a single play.
+ * The rating key is included because a group can, rarely, hold more than one title.
+ */
+export const playKey = (h: WatchHistory) => `${h.server ?? 0}:${h.reference_id || h.row_id || h.id}:${h.rating_key}`;
+
+/**
+ * The title each episode's show is counted and ranked under: the most recent one of its library
+ * item, so a show that was renamed ("Bluey", later "Bluey (2018)") isn't split in two. A show that
+ * was added again, or is on two servers, is one show too as long as the title is the same.
+ */
+export const identifyShows = (episodes: WatchHistory[]): ((h: WatchHistory) => string) => {
+  const titleOf = (h: WatchHistory) => h.grandparent_title || h.title;
+  const latest = new Map<number, WatchHistory>();
+  for (const h of episodes) {
+    const known = latest.get(h.grandparent_rating_key);
+    if (h.grandparent_rating_key && (!known || getEventSeconds(h) > getEventSeconds(known))) latest.set(h.grandparent_rating_key, h);
+  }
+  return (h) => titleOf(latest.get(h.grandparent_rating_key) ?? h);
+};
+
+/**
+ * Tells which movie each history row belongs to, as an id per movie. Rows are the same movie when
+ * they share a rating key or a title, and their release years are at most a year apart. So a movie
+ * that was renamed, added again or is on two servers counts once, while remakes with the same title
+ * (and a library item that was replaced by a different movie) stay apart.
+ */
+export const identifyMovies = (movies: WatchHistory[]): ((h: WatchHistory) => string) => {
+  const titleOf = (h: WatchHistory) => h.full_title || h.title;
+  const entryKey = (h: WatchHistory) => `${h.rating_key}|${h.year || 0}|${titleOf(h)}`;
+
+  const parents = new Map<string, string>();
+  const rootOf = (key: string): string => {
+    let root = key;
+    while (parents.get(root) !== root) root = parents.get(root)!;
+    parents.set(key, root);
+    return root;
+  };
+
+  const byRatingKey = new Map<number, { key: string; year: number }[]>();
+  const byTitle = new Map<string, { key: string; year: number }[]>();
+  const addTo = <K>(map: Map<K, { key: string; year: number }[]>, id: K, entry: { key: string; year: number }) => {
+    const list = map.get(id);
+    if (list) list.push(entry);
+    else map.set(id, [entry]);
+  };
+  for (const h of movies) {
+    const key = entryKey(h);
+    if (parents.has(key)) continue;
+    parents.set(key, key);
+    const entry = { key, year: h.year || 0 };
+    addTo(byRatingKey, h.rating_key, entry);
+    addTo(byTitle, titleOf(h), entry);
+  }
+
+  for (const entries of [...byRatingKey.values(), ...byTitle.values()]) {
+    entries.sort((a, b) => a.year - b.year);
+    for (let i = 1; i < entries.length; i++) {
+      // Year 0 = unknown: goes with the first known year
+      if (entries[i - 1].year === 0 || entries[i].year - entries[i - 1].year <= 1) {
+        parents.set(rootOf(entries[i].key), rootOf(entries[i - 1].key));
+      }
     }
   }
-  return { watchTime, movies: movies.size, shows: shows.size, episodes };
+  return (h) => rootOf(entryKey(h));
+};
+
+/** Watch time and counts, counted the same way as the totals of calculateWrappedStats */
+export const summarizeHistory = (history: WatchHistory[]) => {
+  const videoHistory = history.filter((h) => isVideoContent(h.media_type));
+  const movies = videoHistory.filter((h) => h.media_type === "movie");
+  const episodes = videoHistory.filter((h) => h.media_type === "episode");
+  return {
+    watchTime: videoHistory.reduce((sum, h) => sum + getSessionSeconds(h), 0),
+    movies: new Set(movies.map(identifyMovies(movies))).size,
+    shows: new Set(episodes.map(identifyShows(episodes))).size,
+    episodes: new Set(episodes.map(playKey)).size,
+  };
 };
 
 /**
@@ -445,11 +507,14 @@ const MIN_COMFORT_REWATCH_SECONDS = 3600;
  *
  * `finishedBefore` (finishedViewingsOf the history before the period): what each viewer had
  * already finished, so returning to an old favourite counts towards the comfort watch.
+ *
+ * `monthRange` (epoch seconds): list the months of this period in order, each with its year, for
+ * a period that doesn't follow the calendar year (the past 12 months). Otherwise January to December.
  */
 export const calculateWrappedStats = (
   history: WatchHistory[],
   tz: string,
-  options: { rankByViewers?: boolean; finishedBefore?: Set<string> } = {}
+  options: { rankByViewers?: boolean; finishedBefore?: Set<string>; monthRange?: { start: number; end: number } } = {}
 ): WrappedStats => {
   // Filter to only video content (movies and TV episodes)
   const videoHistory = history.filter((h) => isVideoContent(h.media_type));
@@ -475,82 +540,70 @@ export const calculateWrappedStats = (
   const episodes = videoHistory.filter((h) => h.media_type === "episode");
   const movieWatchTime = movies.reduce((sum, m) => sum + getSessionSeconds(m), 0);
 
-  const uniqueMovies = new Set(movies.map((m) => m.rating_key));
-  const uniqueShows = new Set(episodes.map((e) => e.grandparent_rating_key));
+  const totalEpisodes = new Set(episodes.map(playKey)).size;
   const uniqueTitles = new Set(videoHistory.map((h) => h.rating_key));
   const activeUsers = new Set(videoHistory.map((h) => h.user_id)).size;
 
   const byRank = (a: { time: number; users: Set<number> }, b: { time: number; users: Set<number> }) =>
     (options.rankByViewers ? b.users.size - a.users.size : 0) || b.time - a.time;
 
-  // Top movies
-  const movieCounts: Record<string, { count: number; time: number; year: number; thumb: string; users: Set<number> }> = {};
+  // Top movies. The most recent row gives the title, year and poster: what the movie is called now
+  const movieIdOf = identifyMovies(movies);
+  const movieCounts = new Map<string, { latest: WatchHistory; plays: Set<string>; time: number; users: Set<number> }>();
   movies.forEach((m) => {
-    const key = m.full_title || m.title;
-    if (!movieCounts[key]) {
-      movieCounts[key] = { count: 0, time: 0, year: m.year, thumb: m.thumb, users: new Set() };
+    const id = movieIdOf(m);
+    let entry = movieCounts.get(id);
+    if (!entry) {
+      entry = { latest: m, plays: new Set(), time: 0, users: new Set() };
+      movieCounts.set(id, entry);
     }
-    movieCounts[key].count++;
-    movieCounts[key].time += getSessionSeconds(m);
-    movieCounts[key].users.add(m.user_id);
+    if (getEventSeconds(m) > getEventSeconds(entry.latest)) entry.latest = m;
+    entry.plays.add(playKey(m));
+    entry.time += getSessionSeconds(m);
+    entry.users.add(m.user_id);
   });
 
-  const sortedMovies = Object.entries(movieCounts).sort((a, b) => byRank(a[1], b[1]));
-  const topMovieEntry = sortedMovies[0];
-  const topMovie = topMovieEntry
-    ? {
-        title: topMovieEntry[0],
-        year: topMovieEntry[1].year,
-        watchCount: topMovieEntry[1].count,
-        totalTime: topMovieEntry[1].time,
-        thumb: topMovieEntry[1].thumb,
-        userCount: topMovieEntry[1].users.size,
-      }
-    : null;
-
-  const topMovies = sortedMovies.slice(0, 5).map(([title, data]) => ({
-    title,
-    year: data.year,
-    watchCount: data.count,
-    totalTime: data.time,
-    thumb: data.thumb,
-    userCount: data.users.size,
-  }));
+  const topMovies = [...movieCounts.values()]
+    .sort(byRank)
+    .slice(0, 5)
+    .map(({ latest, plays, time, users }) => ({
+      title: latest.full_title || latest.title,
+      year: latest.year,
+      watchCount: plays.size,
+      totalTime: time,
+      thumb: latest.thumb,
+      userCount: users.size,
+    }));
+  const topMovie = topMovies[0] ?? null;
 
   // Top shows
-  const showCounts: Record<string, { count: number; time: number; episodes: Set<number>; thumb: string; users: Set<number> }> = {};
+  const showTitleOf = identifyShows(episodes);
+  const showCounts = new Map<string, { plays: Set<string>; time: number; episodes: Set<number>; thumb: string; users: Set<number> }>();
   episodes.forEach((e) => {
-    const key = e.grandparent_title || e.title;
-    if (!showCounts[key]) {
-      showCounts[key] = { count: 0, time: 0, episodes: new Set(), thumb: posterOf(e), users: new Set() };
+    const title = showTitleOf(e);
+    let entry = showCounts.get(title);
+    if (!entry) {
+      entry = { plays: new Set(), time: 0, episodes: new Set(), thumb: posterOf(e), users: new Set() };
+      showCounts.set(title, entry);
     }
-    showCounts[key].count++;
-    showCounts[key].time += getSessionSeconds(e);
-    showCounts[key].episodes.add(e.rating_key);
-    showCounts[key].users.add(e.user_id);
+    entry.plays.add(playKey(e));
+    entry.time += getSessionSeconds(e);
+    entry.episodes.add(e.rating_key);
+    entry.users.add(e.user_id);
   });
 
-  const sortedShows = Object.entries(showCounts).sort((a, b) => byRank(a[1], b[1]));
-  const topShowEntry = sortedShows[0];
-  const topShow = topShowEntry
-    ? {
-        title: topShowEntry[0],
-        watchCount: topShowEntry[1].count,
-        totalTime: topShowEntry[1].time,
-        episodeCount: topShowEntry[1].episodes.size,
-        thumb: topShowEntry[1].thumb,
-        userCount: topShowEntry[1].users.size,
-      }
-    : null;
-
-  const topShows = sortedShows.slice(0, 5).map(([title, data]) => ({
-    title,
-    watchCount: data.count,
-    totalTime: data.time,
-    episodeCount: data.episodes.size,
-    thumb: data.thumb,
-    userCount: data.users.size,
-  }));
+  const topShows = [...showCounts.entries()]
+    .sort((a, b) => byRank(a[1], b[1]))
+    .slice(0, 5)
+    .map(([title, data]) => ({
+      title,
+      watchCount: data.plays.size,
+      totalTime: data.time,
+      episodeCount: data.episodes.size,
+      thumb: data.thumb,
+      userCount: data.users.size,
+    }));
+  const topShow = topShows[0] ?? null;
 
   // Watch by day of week - starting with Monday
   const dayNames = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
@@ -588,18 +641,23 @@ export const calculateWrappedStats = (
 
   // Watch by month
   const monthNames = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-  const monthStats: Record<string, number> = {};
-  monthNames.forEach((m) => {
-    monthStats[m] = 0;
-  });
+  // With a month range, months are numbered from its first one; without, by calendar month
+  const { monthRange } = options;
+  const monthIndex = (p: ZonedParts) => p.year * 12 + p.month;
+  const firstMonth = monthRange ? monthIndex(zonedParts(monthRange.start, tz)) : 0;
+  const monthCount = monthRange ? monthIndex(zonedParts(monthRange.end, tz)) - firstMonth + 1 : 12;
+  const monthSeconds = new Array<number>(monthCount).fill(0);
 
   videoHistory.forEach((h) => {
-    monthStats[monthNames[partsOf(h).month]] += getSessionSeconds(h);
+    const p = partsOf(h);
+    const index = monthRange ? monthIndex(p) - firstMonth : p.month;
+    if (index >= 0 && index < monthCount) monthSeconds[index] += getSessionSeconds(h);
   });
 
-  const watchByMonth = monthNames.map((month) => ({
-    month,
-    hours: Math.round((monthStats[month] / 3600) * 100) / 100,
+  const watchByMonth = monthSeconds.map((seconds, i) => ({
+    month: monthNames[(firstMonth + i) % 12],
+    ...(monthRange && { year: Math.floor((firstMonth + i) / 12) }),
+    hours: Math.round((seconds / 3600) * 100) / 100,
   }));
 
   // Watch by year
@@ -721,21 +779,21 @@ export const calculateWrappedStats = (
   });
 
   // Content decades
-  const decadeCounts: Record<string, { count: number; time: number }> = {};
+  const decadeCounts: Record<string, { plays: Set<string>; time: number }> = {};
   videoHistory.forEach((h) => {
     if (h.year) {
       const decade = `${Math.floor(h.year / 10) * 10}s`;
       if (!decadeCounts[decade]) {
-        decadeCounts[decade] = { count: 0, time: 0 };
+        decadeCounts[decade] = { plays: new Set(), time: 0 };
       }
-      decadeCounts[decade].count++;
+      decadeCounts[decade].plays.add(playKey(h));
       decadeCounts[decade].time += getSessionSeconds(h);
     }
   });
   const contentDecades = Object.entries(decadeCounts)
     .sort((a, b) => b[1].time - a[1].time)
     .slice(0, 5)
-    .map(([decade, data]) => ({ decade, count: data.count, watchTime: data.time }));
+    .map(([decade, data]) => ({ decade, count: data.plays.size, watchTime: data.time }));
 
   // Comfort watch: the show or movie with the most time spent rewatching, i.e. on episodes and
   // movies the viewer had already finished (before the period, or earlier in it). Counting
@@ -841,9 +899,9 @@ export const calculateWrappedStats = (
     totalWatchTime,
     movieWatchTime,
     activeUsers,
-    totalMovies: uniqueMovies.size,
-    totalShows: uniqueShows.size,
-    totalEpisodes: episodes.length,
+    totalMovies: movieCounts.size,
+    totalShows: showCounts.size,
+    totalEpisodes,
     topMovie,
     topShow,
     topMovies,
@@ -886,12 +944,18 @@ export interface CreditsLookupResult {
   genres?: string[];
   actors?: string[];
   directors?: string[];
+  /** null or missing when unknown */
+  runtimeSeconds?: number | null;
 }
+
+// Shorter movies don't count for the top actors and directors: a handful of people made hundreds of
+// classic cartoons, and would push everyone else off the lists
+const MIN_MOVIE_SECONDS_FOR_PEOPLE = 40 * 60;
 
 type Agg = Map<number, { watchTime: number; users: Set<number> }>;
 
-// The most-watched movies (by rating key) and shows (by grandparent rating key)
-// whose metadata feeds the genre/actor/director stats
+// Every movie (by rating key) and show (by grandparent rating key), most watched first. Their
+// metadata feeds the genre/actor/director stats
 export const selectMetadataTargets = (history: WatchHistory[]) => {
   const videoHistory = history.filter((h) => isVideoContent(h.media_type));
   const movieAgg: Agg = new Map();
@@ -926,8 +990,8 @@ export const selectMetadataTargets = (history: WatchHistory[]) => {
     }
   });
 
-  const movieEntries = [...movieAgg.entries()].sort((a, b) => b[1].watchTime - a[1].watchTime).slice(0, 120);
-  const showEntries = [...showAgg.entries()].sort((a, b) => b[1].watchTime - a[1].watchTime).slice(0, 80);
+  const movieEntries = [...movieAgg.entries()].sort((a, b) => b[1].watchTime - a[1].watchTime);
+  const showEntries = [...showAgg.entries()].sort((a, b) => b[1].watchTime - a[1].watchTime);
   return { movieEntries, showEntries };
 };
 
@@ -941,13 +1005,15 @@ export const aggregateMetadataStats = (
   const actorCounts: Record<string, { score: number; users: Set<number>; titles: Set<number>; watchTime: number }> = {};
   const directorCounts: Record<string, { score: number; users: Set<number>; titles: Set<number>; watchTime: number }> = {};
 
-  const applyCredits = (ratingKey: number, watchTime: number, users: Set<number>, meta: CreditsLookupResult) => {
+  const applyGenres = (ratingKey: number, watchTime: number, meta: CreditsLookupResult) => {
     meta.genres?.forEach((genre) => {
       if (!genreCounts[genre]) genreCounts[genre] = { titles: new Set(), watchTime: 0 };
       genreCounts[genre].titles.add(ratingKey);
       genreCounts[genre].watchTime += watchTime;
     });
+  };
 
+  const applyPeople = (ratingKey: number, watchTime: number, users: Set<number>, meta: CreditsLookupResult) => {
     meta.actors?.forEach((actor) => {
       if (!actorCounts[actor]) {
         actorCounts[actor] = { score: 0, users: new Set(), titles: new Set(), watchTime: 0 };
@@ -969,9 +1035,18 @@ export const aggregateMetadataStats = (
     });
   };
 
-  for (const [ratingKey, data] of [...movieEntries, ...showEntries]) {
+  for (const [ratingKey, data] of movieEntries) {
     const meta = lookup(ratingKey);
-    if (meta) applyCredits(ratingKey, data.watchTime, data.users, meta);
+    if (!meta) continue;
+    applyGenres(ratingKey, data.watchTime, meta);
+    const isShort = !!meta.runtimeSeconds && meta.runtimeSeconds < MIN_MOVIE_SECONDS_FOR_PEOPLE;
+    if (!isShort) applyPeople(ratingKey, data.watchTime, data.users, meta);
+  }
+  for (const [ratingKey, data] of showEntries) {
+    const meta = lookup(ratingKey);
+    if (!meta) continue;
+    applyGenres(ratingKey, data.watchTime, meta);
+    applyPeople(ratingKey, data.watchTime, data.users, meta);
   }
 
   const topGenres = Object.entries(genreCounts)

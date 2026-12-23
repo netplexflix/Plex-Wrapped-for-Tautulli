@@ -5,14 +5,17 @@ import { AnimatedNumber } from "./AnimatedNumber";
 import { formatHours } from "@/lib/tautulli";
 import { EASE_OUT_EXPO, SPRING_POP, VIEWPORT } from "@/lib/motion";
 import type { ViewerRank } from "@/types/api";
+import { periodPhrase, type YearSelection } from "../YearSelector";
 
 interface TotalStatsProps {
   totalWatchTime: number;
   totalMovies: number;
   totalShows: number;
   totalEpisodes: number;
-  isAllTime?: boolean;
-  yearsCount?: number;
+  selection: YearSelection;
+  /** Years of history, for the all-time report */
+  yearsCount: number;
+  isGroup: boolean;
   rank?: ViewerRank | null;
   /** Everyone's report: the number of people who watched something in the period */
   activeUsers?: number;
@@ -46,17 +49,15 @@ export const TotalStats = ({
   totalMovies,
   totalShows,
   totalEpisodes,
-  isAllTime = false,
-  yearsCount = 1,
+  selection,
+  yearsCount,
+  isGroup,
   rank = null,
   activeUsers,
 }: TotalStatsProps) => {
   const hours = formatHours(totalWatchTime);
   const days = Math.floor(hours / 24);
 
-  const timeframeText = isAllTime && yearsCount > 1
-    ? `The past ${yearsCount} years you watched a combined`
-    : "This year you watched a combined";
   return (
     <div className="space-y-6">
       <StatCard className="relative overflow-hidden text-center py-14">
@@ -81,7 +82,7 @@ export const TotalStats = ({
             <Clock className="w-8 h-8 text-primary" />
           </motion.div>
 
-          <p className="text-muted-foreground text-lg mb-2">{timeframeText}</p>
+          <p className="text-muted-foreground text-lg mb-2">{periodPhrase(selection, yearsCount, isGroup)}</p>
 
           {/* The glow is a copy behind the number, and the number has a layer of its own: the gradient
               panning across it repaints only the number every frame, not the blurred glow */}

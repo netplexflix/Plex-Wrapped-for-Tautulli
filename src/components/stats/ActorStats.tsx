@@ -26,7 +26,7 @@ export const ActorStats = ({ actors, directors, isGroup = false }: ActorStatsPro
 
   return (
     <div className="space-y-6">
-      <SectionHeader icon={User} title="Your Stars" subtitle="The actors and directors you watched most" badgeClassName="bg-pink/20" iconClassName="text-pink" />
+      <SectionHeader icon={User} title="Your Stars" subtitle={`The actors and directors in the most titles ${isGroup ? "everyone" : "you"} watched`} badgeClassName="bg-pink/20" iconClassName="text-pink" />
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {actors.length > 0 && (

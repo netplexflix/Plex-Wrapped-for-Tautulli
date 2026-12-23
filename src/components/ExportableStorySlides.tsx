@@ -2,8 +2,8 @@
 
 import { useEffect, useState } from "react";
 import { TautulliUser, WrappedStats, StreamingLocation } from "@/types/tautulli";
-import { YearSelection, getDisplayYear, getYearsCount } from "./YearSelector";
-import { formatDuration, formatHours, getImageUrl } from "@/lib/tautulli";
+import { YearSelection, getDisplayYear, getYearsCount, periodPhrase } from "./YearSelector";
+import { formatDuration, formatHours, getImageUrl, monthYearLabel } from "@/lib/tautulli";
 import { describePersonality, isGroupPersonality, personalityDef, personalityLabel } from "@/lib/personality";
 import { Clock, Film, Tv, Play, Calendar, Flame, Moon, Star, Trophy, Sparkles, Sunrise, Clapperboard, Globe, MapPin } from "lucide-react";
 import { getServerAdminSettings, checkLogoExists, getLogoUrl } from "@/lib/serverConfig";
@@ -15,6 +15,10 @@ interface ExportableStorySlidesProps {
   stats: WrappedStats;
   yearSelection: YearSelection;
   geoLocations?: StreamingLocation[];
+  /** First year with history, for the all-time report */
+  oldestYear?: number;
+  /** Everyone's combined report */
+  isGroup?: boolean;
   onReady?: () => void;
 }
 
@@ -56,12 +60,12 @@ export const ExportableStorySlides = ({
   stats,
   yearSelection,
   geoLocations = [],
+  oldestYear,
+  isGroup = false,
   onReady,
 }: ExportableStorySlidesProps) => {
   const displayName = user.friendly_name || user.username;
   const displayYear = getDisplayYear(yearSelection);
-  const isAllTime = yearSelection.type === 'alltime';
-  const yearsCount = getYearsCount();
   
   // Get custom title and logo settings
   const adminSettings = getServerAdminSettings();
@@ -272,7 +276,7 @@ export const ExportableStorySlides = ({
         </div>
 
         <p style={{ color: colors.textMuted, fontSize: '18px', marginBottom: '20px', textTransform: 'uppercase', letterSpacing: '0.1em' }}>
-          {isAllTime && yearsCount > 1 ? `The past ${yearsCount} years` : 'This year'} you watched
+          {periodPhrase(yearSelection, getYearsCount(oldestYear), isGroup)}
         </p>
 
         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', marginBottom: '32px' }}>
@@ -495,6 +499,9 @@ export const ExportableStorySlides = ({
                     <span style={{ fontSize: '8px', color: colors.textMuted, marginTop: '6px', fontWeight: 500 }}>
                       {month.month.slice(0, 3)}
                     </span>
+                    {month.year !== undefined && (
+                      <span style={{ fontSize: '8px', height: '10px', color: colors.textMuted, fontWeight: 500 }}>{monthYearLabel(month, idx)}</span>
+                    )}
                   </div>
                 );
               })}

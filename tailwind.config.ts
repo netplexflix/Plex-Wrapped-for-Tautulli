@@ -14,7 +14,7 @@ export default {
     },
     extend: {
       fontFamily: {
-        sans: ["Plus Jakarta Sans", "system-ui", "sans-serif"],
+        sans: ["Plus Jakarta Sans Variable", "system-ui", "sans-serif"],
         // Big headlines and numbers, in the theme's font (index.css)
         display: ["var(--font-display)"],
       },

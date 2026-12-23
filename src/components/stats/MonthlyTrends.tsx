@@ -3,12 +3,13 @@ import { TrendingUp } from "lucide-react";
 import { StatCard } from "./StatCard";
 import { SPRING_POP, VIEWPORT } from "@/lib/motion";
 import { useScrollReveal } from "@/hooks/use-scroll-reveal";
+import { monthYearLabel } from "@/lib/tautulli";
 
 interface MonthlyTrendsProps {
-  watchByMonth: { month: string; hours: number }[];
+  watchByMonth: { month: string; year?: number; hours: number }[];
 }
 
-// Short enough for all 12 bars side by side on a phone: whole hours, thousands as "1.2k"
+// Short enough for all bars side by side on a phone: whole hours, thousands as "1.2k"
 const shortHours = (hours: number) => (hours >= 1000 ? `${(hours / 1000).toFixed(1)}k` : `${Math.round(hours)}h`);
 
 export const MonthlyTrends = ({ watchByMonth }: MonthlyTrendsProps) => {
@@ -16,6 +17,8 @@ export const MonthlyTrends = ({ watchByMonth }: MonthlyTrendsProps) => {
   // Use a small minimum scale so low-usage months still show some height
   const minVisibleHeight = 3; // minimum % height for non-zero values
   const peakMonth = [...watchByMonth].sort((a, b) => b.hours - a.hours)[0];
+  // The past 12 months run into the next year: those bars have the year below them where it starts
+  const hasYears = watchByMonth.some((m) => m.year !== undefined);
   // Watched on the row, not each bar: a bar shrinking to its base would slide back into view
   const bars = useScrollReveal(VIEWPORT);
 
@@ -35,7 +38,7 @@ export const MonthlyTrends = ({ watchByMonth }: MonthlyTrendsProps) => {
           <h3 className="font-display text-2xl font-bold tracking-tight text-foreground">Monthly Activity</h3>
           {peakMonth && peakMonth.hours > 0 && (
             <p className="text-sm text-muted-foreground">
-              Peak: <span className="text-primary font-semibold">{peakMonth.month}</span> with {Math.round(peakMonth.hours).toLocaleString()}h
+              Peak: <span className="text-primary font-semibold">{peakMonth.year ? `${peakMonth.month} ${peakMonth.year}` : peakMonth.month}</span> with {Math.round(peakMonth.hours).toLocaleString()}h
             </p>
           )}
         </div>
@@ -46,12 +49,12 @@ export const MonthlyTrends = ({ watchByMonth }: MonthlyTrendsProps) => {
           // Calculate height with minimum visibility for non-zero values
           const rawHeight = maxHours > 0 ? (month.hours / maxHours) * 100 : 0;
           const height = month.hours > 0 ? Math.max(rawHeight, minVisibleHeight) : 6;
-          const isPeak = peakMonth && peakMonth.hours > 0 && month.month === peakMonth.month;
+          const isPeak = peakMonth && peakMonth.hours > 0 && month === peakMonth;
           const hoursLabel = shortHours(month.hours);
           const monthNumber = monthNameToNumber[month.month] || (index + 1);
 
           return (
-            <div key={month.month} className="group flex-1 min-w-0 flex flex-col items-center h-full">
+            <div key={`${month.year ?? ""}-${month.month}`} className="group flex-1 min-w-0 flex flex-col items-center h-full">
               <span
                 className={`text-[8px] sm:text-[9px] mb-1 font-medium truncate w-full text-center transition-colors ${
                   isPeak ? "text-foreground" : "text-muted-foreground group-hover:text-foreground"
@@ -71,7 +74,7 @@ export const MonthlyTrends = ({ watchByMonth }: MonthlyTrendsProps) => {
                       ? "bg-gradient-to-t from-pink via-orange to-yellow shadow-[0_0_24px_hsl(var(--orange)/0.55)]"
                       : "bg-gradient-to-t from-cyan/50 to-cyan"
                   }`}
-                  title={`${month.month}: ${Math.round(month.hours).toLocaleString()}h`}
+                  title={`${month.month}${month.year ? ` ${month.year}` : ""}: ${Math.round(month.hours).toLocaleString()}h`}
                 >
                   {/* A marker pops onto the peak month once the bars are up */}
                   {isPeak && (
@@ -93,6 +96,9 @@ export const MonthlyTrends = ({ watchByMonth }: MonthlyTrendsProps) => {
               >
                 {monthNumber}
               </span>
+              {hasYears && (
+                <span className="h-3 text-[8px] leading-3 sm:text-[10px] whitespace-nowrap text-muted-foreground">{monthYearLabel(month, index)}</span>
+              )}
             </div>
           );
         })}

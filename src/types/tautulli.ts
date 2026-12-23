@@ -85,7 +85,8 @@ export interface WrappedStats {
   topShows: { title: string; watchCount: number; totalTime: number; episodeCount: number; thumb?: string; userCount: number }[];
   watchByDay: { day: string; hours: number }[];
   watchByHour: { hour: number; minutes: number }[];
-  watchByMonth: { month: string; hours: number }[];
+  /** January to December, or for the past 12 months the months in order, with their year */
+  watchByMonth: { month: string; year?: number; hours: number }[];
   watchByYear: { year: number; hours: number; viewers: number }[];
   longestBinge: { title: string; duration: number; date: string } | null;
   lateNightSessions: number;
