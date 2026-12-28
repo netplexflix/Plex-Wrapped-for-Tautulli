@@ -2,8 +2,9 @@
 
 import crypto from "node:crypto";
 import { dataPath, readJson, writeJsonAtomic } from "./storage";
-import { DEFAULT_ADMIN_SETTINGS, parseMonthDay, type AccessMode, type AdminSettings, type EmailSettings, type UserPassword } from "@/lib/adminStorage";
+import { DEFAULT_ADMIN_SETTINGS, parseMonthDay, type AccessMode, type AdminSettings, type EmailSettings, type UserLink, type UserPassword } from "@/lib/adminStorage";
 import { AUDIO_SLOT_NAMES, AUDIO_SLOTS, type AudioSlot } from "@/lib/audio";
+import { parsePublicUrl } from "@/lib/publicUrl";
 import { isThemeId } from "@/lib/themes";
 import type { PublicConfig } from "@/types/api";
 
@@ -42,6 +43,7 @@ export interface StoredConfig {
   adminSettings: AdminSettings;
   emailSettings: EmailSettings;
   userPasswords: UserPassword[];
+  userLinks: UserLink[];
   plexClientId: string;
   plexServer?: { machineId: string; name: string };
   /** Uploaded sounds (stored as /data/custom-<slot>); version = upload time */
@@ -68,6 +70,8 @@ export const normalizeSettings = (raw: any): AdminSettings => {
     accessMode,
     allowAllUsers: Boolean(s.allowAllUsers ?? s.allowAllUsersInDiscreetMode ?? false),
     passwordProtectUsers: Boolean(s.passwordProtectUsers),
+    personalLinks: Boolean(s.personalLinks),
+    publicUrl: parsePublicUrl(s.publicUrl) ?? "",
     // On by default, but only for new installs: settings saved without it had it off
     normalizeTautulliAnomalies: raw && typeof raw === "object" ? Boolean(s.normalizeTautulliAnomalies) : DEFAULT_ADMIN_SETTINGS.normalizeTautulliAnomalies,
     useCustomTitle: Boolean(s.useCustomTitle),
@@ -116,6 +120,11 @@ export const loadConfig = async (): Promise<StoredConfig> => {
       emailTemplate: raw.emailSettings?.emailTemplate ?? DEFAULT_EMAIL_TEMPLATE,
     },
     userPasswords: Array.isArray(raw.userPasswords) ? raw.userPasswords : [],
+    userLinks: (Array.isArray(raw.userLinks) ? raw.userLinks : [])
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      .filter((l: any) => Number.isSafeInteger(l?.userId) && typeof l.code === "string" && l.code)
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      .map((l: any): UserLink => ({ userId: l.userId, code: l.code, enabled: l.enabled !== false })),
     plexClientId: typeof raw.plexClientId === "string" && raw.plexClientId ? raw.plexClientId : crypto.randomUUID(),
     plexServer: raw.plexServer?.machineId ? raw.plexServer : undefined,
     customAudio: Object.fromEntries(
@@ -126,6 +135,8 @@ export const loadConfig = async (): Promise<StoredConfig> => {
       })
     ),
   };
+  // Older versions kept the address of the app with the email settings
+  if (raw.adminSettings?.publicUrl === undefined) loaded.adminSettings.publicUrl = parsePublicUrl(loaded.emailSettings.appUrl) ?? "";
   config = loaded;
 
   // Persist migrations (renamed settings, generated client id) right away
@@ -161,7 +172,7 @@ export const selectedCustomAudio = (c: StoredConfig, slot: AudioSlot) =>
 
 export const getPublicConfig = (): PublicConfig => {
   const c = getConfig();
-  const { nightlySyncTime, ...settings } = c.adminSettings;
+  const { nightlySyncTime, publicUrl, ...settings } = c.adminSettings;
   return {
     configured: Boolean(c.tautulli),
     adminPasswordSet: Boolean(c.adminPassword || c.adminPasswordHash),

@@ -11,6 +11,8 @@ export interface AdminSettings {
   accessMode: AccessMode;
   allowAllUsers: boolean; // Discreet & Plex Login: allow viewing everyone's combined stats
   passwordProtectUsers: boolean; // Discreet: require a per-user password
+  personalLinks: boolean; // Every access mode: each user has a link that opens their own stats without signing in
+  publicUrl: string; // Address visitors use (reverse proxy), for personal links; empty = where the admin panel is open
   normalizeTautulliAnomalies: boolean;
   useCustomTitle: boolean;
   customTitle: string;
@@ -34,6 +36,8 @@ export const DEFAULT_ADMIN_SETTINGS: AdminSettings = {
   accessMode: "regular",
   allowAllUsers: false,
   passwordProtectUsers: false,
+  personalLinks: false,
+  publicUrl: "",
   normalizeTautulliAnomalies: true, // For new installs; existing ones keep what they had (server/config.ts)
   useCustomTitle: false,
   customTitle: "Plex Wrapped",
@@ -93,4 +97,11 @@ export interface UserPassword {
   friendlyName: string;
   email?: string;
   password: string;
+}
+
+/** A user's personal link (/u/<code>). Turning it off keeps the code, so turning it on again restores the same link. */
+export interface UserLink {
+  userId: number;
+  code: string;
+  enabled: boolean;
 }

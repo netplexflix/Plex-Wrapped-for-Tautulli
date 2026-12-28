@@ -12,8 +12,21 @@ import { api } from "@/lib/api";
 import { AmbientBackground } from "@/components/motion/AmbientBackground";
 import { KineticText } from "@/components/motion/KineticText";
 import type { PublicConfig, SessionInfo } from "@/types/api";
+import { toast } from "sonner";
 
 const NO_SESSION: SessionInfo = { viewer: null, isAdmin: false, canViewAnyone: false };
+const INVALID_LINK = "This personal link no longer works. Ask the person who sent it for a new one.";
+
+/** Reads a query parameter the server redirected with, and takes it out of the address bar */
+const takeQueryParam = (name: string) => {
+  const params = new URLSearchParams(window.location.search);
+  const value = params.get(name);
+  if (value === null) return null;
+  params.delete(name);
+  const query = params.toString();
+  window.history.replaceState(null, "", `${window.location.pathname}${query ? `?${query}` : ""}`);
+  return value;
+};
 
 export default function Index() {
   const [config, setConfig] = useState<PublicConfig | null>(null);
@@ -27,20 +40,24 @@ export default function Index() {
     const [nextConfig, nextSession] = await Promise.all([loadPublicConfig(), api.session().catch(() => NO_SESSION)]);
     setConfig(nextConfig);
     setSession(nextSession);
+    // Whether the Plex sign-in screen is shown
+    return nextConfig.configured && nextConfig.settings.accessMode === "plex" && !nextSession.viewer && !nextSession.isAdmin;
   }, []);
 
   useEffect(() => {
     const init = async () => {
-      await refresh();
+      const needsPlexLogin = await refresh();
       setLoading(false);
 
+      // A personal link that was reset or turned off (?link=invalid)
+      if (takeQueryParam("link") === "invalid") {
+        if (needsPlexLogin) setLoginError(INVALID_LINK);
+        else toast.error(INVALID_LINK, { duration: 15000 });
+      }
+
       // Returning from a Plex sign-in redirect (?plexPin=<id>)
-      const params = new URLSearchParams(window.location.search);
-      const pin = Number(params.get("plexPin"));
+      const pin = Number(takeQueryParam("plexPin"));
       if (!pin) return;
-      params.delete("plexPin");
-      const query = params.toString();
-      window.history.replaceState(null, "", `${window.location.pathname}${query ? `?${query}` : ""}`);
 
       setPinPending(true);
       try {

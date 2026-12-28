@@ -7,7 +7,7 @@ import path from "node:path";
 import { APP_VERSION } from "@/version";
 import { isValidPeriod } from "@/lib/stats";
 import type { AdminConfig, ApiUser, AudioUploadResponse } from "@/types/api";
-import type { UserPassword } from "@/lib/adminStorage";
+import type { UserLink, UserPassword } from "@/lib/adminStorage";
 import { dataPath, ensureDataDir } from "./storage";
 import { getConfig, getPublicConfig, getSettings, isTautulliConfigured, loadConfig, normalizeSettings, updateConfig, type AdditionalTautulli } from "./config";
 import {
@@ -15,9 +15,12 @@ import {
   clearAdminSession,
   clearPinCookie,
   clearViewerSession,
+  findActiveLink,
+  generateLinkCode,
   generatePassword,
   getPinFromCookie,
   getSessionInfo,
+  getViewer,
   hashPassword,
   isAdmin,
   loadSessionSecret,
@@ -25,6 +28,7 @@ import {
   rotateSessionSecret,
   safeEqual,
   setAdminSession,
+  setLinkSession,
   setPinCookie,
   setViewerSession,
   verifyAdminPassword,
@@ -417,6 +421,7 @@ admin.get("/config", (_req, res) => {
     settings: c.adminSettings,
     emailSettings: c.emailSettings,
     userPasswords: c.userPasswords,
+    userLinks: c.userLinks,
     plexServer: c.plexServer ?? null,
     appIconVersion: getAppIconVersion(),
     customAudio: Object.fromEntries(
@@ -476,6 +481,34 @@ admin.post("/user-passwords/generate-missing", async (_req, res) => {
     }
   });
   res.json(c.userPasswords);
+});
+
+// Personal links: every user gets one, also those who join later
+admin.post("/user-links/generate-missing", async (_req, res) => {
+  const users = await ensureUsers();
+  const isMissing = (userId: number) => !getConfig().userLinks.some((l) => l.userId === userId);
+  if (users.some((u) => isMissing(u.user_id))) {
+    await updateConfig((c) => {
+      for (const { user_id: userId } of users) {
+        if (isMissing(userId)) c.userLinks.push({ userId, code: generateLinkCode(), enabled: true });
+      }
+    });
+  }
+  res.json(getConfig().userLinks);
+});
+
+admin.put("/user-links/:userId", async (req, res) => {
+  const userId = Number(req.params.userId);
+  if (!getConfig().userLinks.some((l) => l.userId === userId)) return fail(res, 404, "User not found");
+  const { enabled, reset } = req.body ?? {};
+  const change: Partial<UserLink> = {
+    ...(typeof enabled === "boolean" ? { enabled } : {}),
+    ...(reset === true ? { code: generateLinkCode() } : {}),
+  };
+  const c = await updateConfig((cfg) => {
+    cfg.userLinks = cfg.userLinks.map((l) => (l.userId === userId ? { ...l, ...change } : l));
+  });
+  res.json(c.userLinks);
 });
 
 /** Checks the URL and API key in the request body; sends an error response and returns null when they don't work */
@@ -700,6 +733,21 @@ app.use("/api", api);
 app.get("/manifest.webmanifest", (_req, res) => {
   res.set("Cache-Control", "no-cache");
   res.type("application/manifest+json").send(JSON.stringify(buildManifest(getSettings())));
+});
+
+// Personal links: sign the visitor in and continue to the report. The redirect also takes the code out of
+// the address bar. Not rate limited: the codes can't be guessed, and behind some reverse proxies all
+// visitors share one address.
+app.get("/u/:code", async (req, res) => {
+  res.set({ "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" });
+  const link = findActiveLink(req.params.code);
+  // Only for users who are still listed, since the admin can't turn off the links of others
+  const user = link && (await ensureUsers()).find((u) => u.user_id === link.userId);
+  if (!link || !user) return res.redirect("/?link=invalid");
+  // Already signed in with Plex as this user: keep that session, which can have owner rights
+  const viewer = getViewer(req);
+  if (viewer?.kind !== "plex" || viewer.userId !== link.userId) setLinkSession(req, res, link, user.friendly_name || user.username);
+  res.redirect("/");
 });
 
 // index.html carries the app name and icons, so it is rendered instead of served as-is

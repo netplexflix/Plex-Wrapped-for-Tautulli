@@ -6,6 +6,7 @@ import type { NextFunction, Request, Response } from "express";
 import { dataPath } from "./storage";
 import { getConfig, getSettings } from "./config";
 import type { SessionInfo, ViewerInfo } from "@/types/api";
+import type { UserLink } from "@/lib/adminStorage";
 
 const SECRET_FILE = dataPath("session-secret");
 const VIEWER_COOKIE = "pwft_session";
@@ -13,6 +14,8 @@ const ADMIN_COOKIE = "pwft_admin";
 const PIN_COOKIE = "pwft_pin";
 
 export const VIEWER_TTL = 7 * 24 * 3600;
+// Long, so a bookmark or the installed app keeps working; resetting the link ends the session (see getViewer)
+const LINK_TTL = 365 * 24 * 3600;
 const ADMIN_TTL = 12 * 3600;
 const PIN_TTL = 15 * 60;
 
@@ -90,6 +93,10 @@ const clearCookie = (res: Response, name: string) => res.clearCookie(name, { pat
 
 export const setViewerSession = (req: Request, res: Response, viewer: ViewerInfo) => setCookie(req, res, VIEWER_COOKIE, viewer, VIEWER_TTL);
 
+/** Signed in through a personal link: never with owner rights, and only while that link works */
+export const setLinkSession = (req: Request, res: Response, link: UserLink, name: string) =>
+  setCookie(req, res, VIEWER_COOKIE, { kind: "link", userId: link.userId, name, link: linkFingerprint(link.code) }, LINK_TTL);
+
 export const clearViewerSession = (res: Response) => clearCookie(res, VIEWER_COOKIE);
 
 /** The viewer session, only if it is valid for the current access mode */
@@ -99,8 +106,24 @@ export const getViewer = (req: Request): ViewerInfo | null => {
   const mode = getSettings().accessMode;
   if (payload.kind === "plex" && mode !== "plex") return null;
   if (payload.kind === "password" && mode !== "discreet") return null;
+  if (payload.kind === "link" && !isLinkSessionValid(payload.userId, payload.link)) return null;
   return { kind: payload.kind, userId: payload.userId, name: payload.name, thumb: payload.thumb, owner: Boolean(payload.owner) };
 };
+
+// ============ Personal links ============
+
+/** Ties a session to the link's current code, without putting the code itself in the cookie */
+const linkFingerprint = (code: string) => b64url(crypto.createHash("sha256").update(code).digest()).slice(0, 16);
+
+const isLinkSessionValid = (userId: number, fingerprint: unknown) => {
+  if (!getSettings().personalLinks) return false;
+  const link = getConfig().userLinks.find((l) => l.userId === userId);
+  return Boolean(link?.enabled) && linkFingerprint(link!.code) === fingerprint;
+};
+
+/** The link for a code from a URL, only if it works right now */
+export const findActiveLink = (code: string): UserLink | undefined =>
+  getSettings().personalLinks ? getConfig().userLinks.find((l) => l.enabled && safeEqual(l.code, code)) : undefined;
 
 // ============ Admin sessions ============
 
@@ -180,12 +203,17 @@ export const safeEqual = (a: string, b: string) => {
   return crypto.timingSafeEqual(ha, hb);
 };
 
-export const generatePassword = (): string => {
+const randomCode = (length: number): string => {
   const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789";
-  let password = "";
-  for (let i = 0; i < 8; i++) password += chars[crypto.randomInt(chars.length)];
-  return password;
+  let code = "";
+  for (let i = 0; i < length; i++) code += chars[crypto.randomInt(chars.length)];
+  return code;
 };
+
+export const generatePassword = () => randomCode(8);
+
+/** Too long to guess. Letters and digits only: chat apps cut "-" and "_" off the end of a link. */
+export const generateLinkCode = () => randomCode(24);
 
 // ============ Rate limiting ============
 

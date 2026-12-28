@@ -1,6 +1,6 @@
 // Typed client for the Plex Wrapped server API
 
-import type { AdminSettings, UserPassword } from "@/lib/adminStorage";
+import type { AdminSettings, UserLink, UserPassword } from "@/lib/adminStorage";
 import type { AudioSlot } from "@/lib/audio";
 import type {
   AccessLogEntry,
@@ -110,6 +110,10 @@ export const api = {
     setUserPassword: (userId: number, password?: string) =>
       request<UserPassword[]>(`/api/admin/user-passwords/${userId}`, { method: "PUT", body: password === undefined ? {} : { password } }),
     generateMissingPasswords: () => request<UserPassword[]>("/api/admin/user-passwords/generate-missing", { method: "POST" }),
+    /** Personal links: creates one for every user who has none yet, and returns them all */
+    generateMissingLinks: () => request<UserLink[]>("/api/admin/user-links/generate-missing", { method: "POST" }),
+    updateUserLink: (userId: number, change: { enabled: boolean } | { reset: true }) =>
+      request<UserLink[]>(`/api/admin/user-links/${userId}`, { method: "PUT", body: change }),
     testTautulli: (url: string, apiKey: string) =>
       request<{ success: boolean; serverName: string | null }>("/api/admin/tautulli/test", { method: "POST", body: { url, apiKey } }),
     /** Additional Tautulli servers (their stats are combined with the main connection's) */

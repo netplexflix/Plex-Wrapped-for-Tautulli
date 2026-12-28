@@ -12,6 +12,7 @@ export default defineConfig(({ mode }) => ({
     proxy: {
       "/api": "http://localhost:2025",
       "/manifest.webmanifest": "http://localhost:2025",
+      "^/u/": "http://localhost:2025", // personal links
     },
   },
   plugins: [react(), mode === "development" && componentTagger()].filter(Boolean),

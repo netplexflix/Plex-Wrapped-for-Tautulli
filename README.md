@@ -55,6 +55,19 @@ Choose how visitors reach their stats in the Admin Panel (`Settings` tab):
 
 **Allow 'All Users' Stats** (Discreet Mode and Plex Login): lets visitors switch between their own stats and everyone's combined stats. In Discreet Mode the "All Users" report also loads when visiting the site.
 
+### Personal Links
+Give each user their own link (e.g. `https://wrapped.example.com/u/<personal-code>`) that opens their stats right away, without a username, password or sign-in. Works in every access mode; people without a link can still sign in as usual.
+
+1. Enable `Personal Links` in the `Settings` tab of the Admin Panel (off by default).
+2. Set the **Public Address** to the address your users open, such as your reverse proxy. When left empty, links use the address the Admin Panel is open on.
+3. Go to the `Users` tab and click `Copy link` next to a user.
+
+- A link only gives access to that user's own stats, plus "All Users" if you allow that.
+- **Reset** a link to replace it with a new one, or use the switch to turn it off. Either way, whoever used the link is signed out immediately. Turning it on again restores the same link.
+
+> [!NOTE]
+> Anyone who has a link can use it, so treat it like a password. In Regular Mode a link opens on that user's stats, but like every visitor they can still pick any other user.
+
 ### Customization
 <img width="1800" height="337" alt="Image" src="https://github.com/user-attachments/assets/1c62a848-e901-434d-9777-ccdfa3033af3" />
 
@@ -97,7 +110,7 @@ The first start after connecting Tautulli builds the cache. Caching the metadata
 Caches are automatically updated nightly.
 
 ## Access Log
-- Visits are logged by the signed-in user's name (Plex Login, or Discreet Mode with passwords). In Regular Mode visitors don't sign in, so the name is whose stats were opened.
+- Visits are logged by the signed-in user's name (Plex Login, Discreet Mode with passwords, or a personal link). In Regular Mode visitors don't sign in, so the name is whose stats were opened.
 - Repeat visits within 30 minutes are counted once, and the newest 500 visits are kept.
 
 ## Export Slides

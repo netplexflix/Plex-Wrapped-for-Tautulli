@@ -1,10 +1,10 @@
 // Types shared between the server API and the web app
 
-import type { AdminSettings, EmailSettings, UserPassword } from "@/lib/adminStorage";
+import type { AdminSettings, EmailSettings, UserLink, UserPassword } from "@/lib/adminStorage";
 import type { AudioSlot } from "@/lib/audio";
 import type { StreamingLocation, TautulliUser, WrappedStats } from "./tautulli";
 
-export type PublicSettings = Omit<AdminSettings, "nightlySyncTime">;
+export type PublicSettings = Omit<AdminSettings, "nightlySyncTime" | "publicUrl">;
 
 export interface PublicConfig {
   configured: boolean;
@@ -18,7 +18,7 @@ export interface PublicConfig {
 }
 
 export interface ViewerInfo {
-  kind: "plex" | "password";
+  kind: "plex" | "password" | "link";
   userId: number;
   name: string;
   thumb?: string;
@@ -146,6 +146,7 @@ export interface AdminConfig {
   settings: AdminSettings;
   emailSettings: EmailSettings;
   userPasswords: UserPassword[];
+  userLinks: UserLink[];
   plexServer: { machineId: string; name: string } | null;
   /** Version of the uploaded app icon, or null when the default icon is used */
   appIconVersion: number | null;

@@ -60,7 +60,7 @@ import { EASE_OUT_EXPO } from "@/lib/motion";
 interface WrappedReportProps {
   publicConfig: PublicConfig;
   session: SessionInfo;
-  onRefresh: () => Promise<void> | void;
+  onRefresh: () => Promise<unknown> | void;
 }
 
 export const WrappedReport = ({ publicConfig, session, onRefresh }: WrappedReportProps) => {
@@ -600,7 +600,7 @@ export const WrappedReport = ({ publicConfig, session, onRefresh }: WrappedRepor
               </DialogClose>
             </div>
             <DialogDescription className="sr-only">Choose whose stats to show and for which period</DialogDescription>
-            {viewer?.kind === "plex" && (
+            {(viewer?.kind === "plex" || viewer?.kind === "link") && (
               <div className="flex items-center justify-between gap-2 text-sm">
                 <span className="min-w-0 break-words text-muted-foreground">
                   Signed in as <span className="text-foreground font-medium">{viewer.name}</span>

@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { Shield, Eye, EyeOff, Lock, RefreshCw, Copy, Check, X, Users, Settings2, AlertCircle, Server, Loader2, Image, Upload, Trash2, Trophy, Medal, Globe, Database, LogOut, ExternalLink, MonitorSmartphone, CalendarDays, Music, Gift, Palette, ScrollText, Plus } from "lucide-react";
+import { Shield, Eye, EyeOff, Lock, RefreshCw, Copy, Check, X, Users, Settings2, AlertCircle, Server, Loader2, Image, Upload, Trash2, Trophy, Medal, Globe, Database, LogOut, ExternalLink, MonitorSmartphone, CalendarDays, Music, Gift, Palette, ScrollText, Plus, Link } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
@@ -11,7 +11,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, Di
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Slider } from "@/components/ui/slider";
-import { AccessMode, AdminSettings, DAYS_IN_MONTH, DEFAULT_ADMIN_SETTINGS, UserPassword, formatMonthDay, getDisplayTitle, parseMonthDay } from "@/lib/adminStorage";
+import { AccessMode, AdminSettings, DAYS_IN_MONTH, DEFAULT_ADMIN_SETTINGS, UserLink, UserPassword, formatMonthDay, getDisplayTitle, parseMonthDay } from "@/lib/adminStorage";
 import { getDefaultYear } from "./YearSelector";
 import { customAppIconUrl, defaultAppIconUrl } from "@/lib/appIcons";
 import { renderAppIcons } from "@/lib/pwa";
@@ -20,6 +20,8 @@ import { AudioSetting } from "./AudioSetting";
 import { pauseBackgroundMusic } from "@/lib/sounds";
 import { ImageExportDialog } from "./ImageExportDialog";
 import { TautulliConnectionCard } from "./TautulliConnectionCard";
+import { LocalAddressWarning, PublicUrlSetting } from "./PublicUrlSetting";
+import { copyText } from "@/lib/clipboard";
 import { checkLogoExists, getLogoUrl, setCachedSettings } from "@/lib/serverConfig";
 import { THEMES, THEME_IDS, type ThemeId } from "@/lib/themes";
 import { applyTheme } from "@/lib/applyTheme";
@@ -83,7 +85,9 @@ export const AdminPanel = ({ isOpen, onClose }: AdminPanelProps) => {
   const [userPasswords, setUserPasswords] = useState<UserPassword[]>([]);
   const [editingUserId, setEditingUserId] = useState<number | null>(null);
   const [newPassword, setNewPassword] = useState("");
-  const [copiedUserId, setCopiedUserId] = useState<number | null>(null);
+  const [userLinks, setUserLinks] = useState<UserLink[]>([]);
+  // What was just copied: "password:<user id>" or "link:<user id>"
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [version, setVersion] = useState<VersionInfo | null>(null);
   const [cacheStatus, setCacheStatus] = useState<CacheStatus | null>(null);
   const [accessLog, setAccessLog] = useState<AccessLogEntry[] | null>(null);
@@ -124,6 +128,7 @@ export const AdminPanel = ({ isOpen, onClose }: AdminPanelProps) => {
     setSettings(config.settings);
     setPlexServer(config.plexServer);
     setUserPasswords(config.userPasswords);
+    setUserLinks(config.userLinks);
     setTautulli(config.tautulli);
     setAdditionalTautulli(config.additionalTautulli ?? []);
     setAppIconVersion(config.appIconVersion);
@@ -134,6 +139,8 @@ export const AdminPanel = ({ isOpen, onClose }: AdminPanelProps) => {
     api.admin.version().then(setVersion).catch(() => {});
     if (config.tautulli) {
       api.users().then(setUsers).catch(() => setUsers([]));
+      // Users who joined since the last time get their link here, so it's ready to copy
+      if (config.settings.personalLinks) api.admin.generateMissingLinks().then(setUserLinks).catch(() => {});
     }
   }, []);
 
@@ -250,6 +257,16 @@ export const AdminPanel = ({ isOpen, onClose }: AdminPanelProps) => {
         .then((list) => {
           setUserPasswords(list);
           toast.success("Passwords generated for all users");
+        })
+        .catch((error) => toast.error((error as Error).message));
+    }
+
+    if (key === "personalLinks" && value === true) {
+      api.admin
+        .generateMissingLinks()
+        .then((list) => {
+          setUserLinks(list);
+          toast.success("Personal links are ready to copy in the Users tab");
         })
         .catch((error) => toast.error((error as Error).message));
     }
@@ -381,10 +398,27 @@ export const AdminPanel = ({ isOpen, onClose }: AdminPanelProps) => {
     }
   };
 
-  const handleCopyPassword = async (userId: number, password: string) => {
-    await navigator.clipboard.writeText(password);
-    setCopiedUserId(userId);
-    setTimeout(() => setCopiedUserId(null), 2000);
+  const handleCopy = async (key: string, text: string) => {
+    if (!(await copyText(text))) {
+      toast.error("Your browser didn't allow copying. Copy it by hand:", { description: text, duration: 20000 });
+      return;
+    }
+    setCopiedKey(key);
+    setTimeout(() => setCopiedKey((current) => (current === key ? null : current)), 2000);
+  };
+
+  const updateUserLink = async (userId: number, change: { enabled: boolean } | { reset: true }, message: string) => {
+    try {
+      setUserLinks(await api.admin.updateUserLink(userId, change));
+      toast.success(message);
+    } catch (error) {
+      toast.error((error as Error).message);
+    }
+  };
+
+  const handleResetLink = (userId: number, name: string) => {
+    if (!window.confirm(`Reset ${name}'s personal link? The old link stops working, and whoever used it is signed out.`)) return;
+    updateUserLink(userId, { reset: true }, `${name} has a new link. Copy it and send it again.`);
   };
 
   const saveMainConnection = async (url: string, apiKey: string) => {
@@ -422,7 +456,7 @@ export const AdminPanel = ({ isOpen, onClose }: AdminPanelProps) => {
   };
 
   const handleRevokeSessions = async () => {
-    if (!window.confirm("Sign out every viewer? Plex and password sessions will have to sign in again.")) return;
+    if (!window.confirm("Sign out every viewer? They will have to sign in again, or open their personal link again.")) return;
     try {
       await api.admin.revokeSessions();
       toast.success("All viewer sessions were signed out");
@@ -453,6 +487,9 @@ export const AdminPanel = ({ isOpen, onClose }: AdminPanelProps) => {
   if (!isOpen) return null;
 
   const yearFrom = parseMonthDay(settings.currentYearFrom) ?? parseMonthDay(DEFAULT_ADMIN_SETTINGS.currentYearFrom)!;
+  const showPasswords = settings.accessMode === "discreet" && settings.passwordProtectUsers;
+  // Without a public address, the one this panel is open on (right when it's opened through the reverse proxy)
+  const linkOrigin = settings.publicUrl || window.location.origin;
   const exportUsers = users.map((u) => ({ user_id: u.user_id, username: u.username, friendly_name: u.friendly_name, thumb: u.thumb }));
 
   return <>
@@ -547,7 +584,7 @@ export const AdminPanel = ({ isOpen, onClose }: AdminPanelProps) => {
           }} exit={{
             opacity: 0,
             y: -10
-          }} className="space-y-6 py-4">
+          }} className="min-w-0 space-y-6 py-4">
                 <Tabs defaultValue="connection" className="w-full" onValueChange={value => {
               if (value === "log") loadAccessLog();
             }}>
@@ -694,6 +731,29 @@ export const AdminPanel = ({ isOpen, onClose }: AdminPanelProps) => {
                           <Switch id="password-protect" checked={settings.passwordProtectUsers} onCheckedChange={checked => handleSettingChange('passwordProtectUsers', checked)} />
                         </div>
                       )}
+                    </div>
+
+                    {/* Personal links: in every access mode */}
+                    <div className="p-4 rounded-lg bg-muted/50 space-y-3">
+                      <div className="flex items-center justify-between gap-4">
+                        <div className="space-y-0.5">
+                          <Label htmlFor="personal-links" className="text-base flex items-center gap-2">
+                            <Link className="w-4 h-4" />
+                            Personal Links
+                          </Label>
+                          <p className="text-sm text-muted-foreground">
+                            Give each user a link that opens their own stats without signing in (see the Users tab).
+                            Anyone who has the link can use it.
+                            {settings.accessMode === "regular" && " In Regular mode visitors can still pick any other user."}
+                          </p>
+                        </div>
+                        <Switch
+                          id="personal-links"
+                          checked={settings.personalLinks}
+                          onCheckedChange={checked => handleSettingChange('personalLinks', checked)}
+                        />
+                      </div>
+                      {settings.personalLinks && <PublicUrlSetting value={settings.publicUrl} onSave={value => handleSettingChange('publicUrl', value)} />}
                     </div>
 
                     {/* Theme: each option is drawn in its own theme (data-theme) */}
@@ -1118,72 +1178,91 @@ export const AdminPanel = ({ isOpen, onClose }: AdminPanelProps) => {
                   </TabsContent>
 
                   <TabsContent value="users" className="space-y-4 mt-4">
-                    {settings.accessMode !== "discreet" || !settings.passwordProtectUsers ? <div className="text-center py-8 text-muted-foreground">
+                    {!showPasswords && !settings.personalLinks ? <div className="text-center py-8 text-muted-foreground">
                         <AlertCircle className="w-12 h-12 mx-auto mb-4 opacity-50" />
-                        <p>Enable Discreet Mode with "Password Protect Users" in Settings to manage user passwords</p>
+                        <p>
+                          Enable "Personal Links" in Settings to give each user their own link, or Discreet Mode with
+                          "Password Protect Users" to manage user passwords
+                        </p>
                       </div> : users.length === 0 ? <div className="text-center py-8 text-muted-foreground">
                         <AlertCircle className="w-12 h-12 mx-auto mb-4 opacity-50" />
                         <p>No users found. Connect to Tautulli first to see users.</p>
-                      </div> : <div className="border rounded-lg overflow-hidden">
+                      </div> : <>
+                      {settings.personalLinks && <div className="p-4 rounded-lg bg-muted/50 space-y-2">
+                          <p className="text-sm text-muted-foreground">
+                            Personal links start with <span className="text-foreground font-medium break-all">{linkOrigin}</span>.
+                            Anyone who has a link can see that user's stats. Reset it if it ends up with someone else.
+                          </p>
+                          <LocalAddressWarning origin={linkOrigin} />
+                        </div>}
+                      <div className="border rounded-lg overflow-hidden">
                         <Table>
                           <TableHeader>
                             <TableRow>
                               <TableHead>User</TableHead>
-                              <TableHead>Username</TableHead>
-                              <TableHead>Password</TableHead>
-                              <TableHead className="w-[100px]">Actions</TableHead>
+                              {showPasswords && <TableHead>Password</TableHead>}
+                              {settings.personalLinks && <TableHead>Personal link</TableHead>}
                             </TableRow>
                           </TableHeader>
                           <TableBody>
                             {users.map(user => {
+                        const name = user.friendly_name || user.username;
                         const userPwd = userPasswords.find(p => p.userId === user.user_id);
                         const isEditingPwd = editingUserId === user.user_id;
+                        const link = userLinks.find(l => l.userId === user.user_id);
                         return <TableRow key={user.user_id}>
-                                  <TableCell className="font-medium">
-                                    {user.friendly_name || user.username}
-                                  </TableCell>
-                                  <TableCell className="text-muted-foreground">
-                                    {user.username}
-                                  </TableCell>
                                   <TableCell>
-                                    {isEditingPwd ? <div className="flex items-center gap-2">
+                                    <div className="font-medium">{name}</div>
+                                    <div className="text-xs text-muted-foreground" title="Username">{user.username}</div>
+                                  </TableCell>
+                                  {showPasswords && <TableCell>
+                                    {isEditingPwd ? <div className="flex items-center gap-1">
                                         <Input value={newPassword} onChange={e => setNewPassword(e.target.value)} placeholder="New password" className="h-8 w-28" />
-                                        <Button size="icon" variant="ghost" className="h-8 w-8" onClick={() => handleSavePassword(user.user_id)}>
+                                        <Button size="icon" variant="ghost" className="h-8 w-8" onClick={() => handleSavePassword(user.user_id)} title="Save password">
                                           <Check className="w-4 h-4 text-green" />
                                         </Button>
                                         <Button size="icon" variant="ghost" className="h-8 w-8" onClick={() => {
                                 setEditingUserId(null);
                                 setNewPassword("");
-                              }}>
+                              }} title="Cancel">
                                           <X className="w-4 h-4 text-destructive" />
                                         </Button>
-                                      </div> : <div className="flex items-center gap-2">
-                                        <code className="bg-muted px-2 py-1 rounded text-sm">
+                                      </div> : <div className="flex items-center gap-1">
+                                        <code className="bg-muted px-2 py-1 mr-1 rounded text-sm whitespace-nowrap">
                                           {userPwd?.password || 'Not set'}
                                         </code>
-                                        {userPwd && <Button size="icon" variant="ghost" className="h-8 w-8" onClick={() => handleCopyPassword(user.user_id, userPwd.password)}>
-                                            {copiedUserId === user.user_id ? <Check className="w-4 h-4 text-green" /> : <Copy className="w-4 h-4" />}
+                                        {userPwd && <Button size="icon" variant="ghost" className="h-8 w-8" onClick={() => handleCopy(`password:${user.user_id}`, userPwd.password)} title="Copy password">
+                                            {copiedKey === `password:${user.user_id}` ? <Check className="w-4 h-4 text-green" /> : <Copy className="w-4 h-4" />}
                                           </Button>}
-                                      </div>}
-                                  </TableCell>
-                                  <TableCell>
-                                    <div className="flex items-center gap-1">
-                                      <Button size="icon" variant="ghost" className="h-8 w-8" onClick={() => {
+                                        <Button size="icon" variant="ghost" className="h-8 w-8" onClick={() => {
                                 setEditingUserId(user.user_id);
                                 setNewPassword(userPwd?.password || "");
                               }} title="Edit password">
-                                        <Eye className="w-4 h-4" />
-                                      </Button>
-                                      <Button size="icon" variant="ghost" className="h-8 w-8" onClick={() => handleRegeneratePassword(user.user_id)} title="Generate new password">
-                                        <RefreshCw className="w-4 h-4" />
-                                      </Button>
-                                    </div>
-                                  </TableCell>
+                                          <Eye className="w-4 h-4" />
+                                        </Button>
+                                        <Button size="icon" variant="ghost" className="h-8 w-8" onClick={() => handleRegeneratePassword(user.user_id)} title="Generate new password">
+                                          <RefreshCw className="w-4 h-4" />
+                                        </Button>
+                                      </div>}
+                                  </TableCell>}
+                                  {settings.personalLinks && <TableCell>
+                                    {link && <div className="flex items-center gap-1">
+                                        <Button size="sm" variant="outline" className="h-8" disabled={!link.enabled} onClick={() => handleCopy(`link:${user.user_id}`, `${linkOrigin}/u/${link.code}`)}>
+                                          {copiedKey === `link:${user.user_id}` ? <Check className="w-4 h-4 mr-2 text-green" /> : <Copy className="w-4 h-4 mr-2" />}
+                                          Copy link
+                                        </Button>
+                                        <Button size="icon" variant="ghost" className="h-8 w-8" disabled={!link.enabled} onClick={() => handleResetLink(user.user_id, name)} title="Reset link">
+                                          <RefreshCw className="w-4 h-4" />
+                                        </Button>
+                                        <Switch className="ml-1" checked={link.enabled} onCheckedChange={enabled => updateUserLink(user.user_id, { enabled }, enabled ? `${name}'s link works again` : `${name}'s link is turned off`)} aria-label={`Personal link of ${name}`} />
+                                      </div>}
+                                  </TableCell>}
                                 </TableRow>;
                       })}
                           </TableBody>
                         </Table>
-                      </div>}
+                      </div>
+                      </>}
                   </TabsContent>
 
                   <TabsContent value="cache" className="space-y-4 mt-4">
@@ -1259,7 +1338,7 @@ export const AdminPanel = ({ isOpen, onClose }: AdminPanelProps) => {
                     <div className="flex items-center justify-between p-4 rounded-lg bg-muted/50">
                       <div className="space-y-0.5">
                         <Label className="text-base">Viewer sessions</Label>
-                        <p className="text-sm text-muted-foreground">Sign out everyone who signed in with Plex or a user password</p>
+                        <p className="text-sm text-muted-foreground">Sign out everyone who signed in with Plex, a user password or a personal link. The links themselves keep working.</p>
                       </div>
                       <Button variant="outline" onClick={handleRevokeSessions}>
                         <LogOut className="w-4 h-4 mr-2" />
